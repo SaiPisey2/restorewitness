@@ -4,6 +4,8 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 
 	"github.com/spf13/cobra"
@@ -34,7 +36,7 @@ func newRootCmd() *cobra.Command {
 			fmt.Fprintf(cmd.OutOrStdout(), "restorewitness %s\n", version)
 		},
 	})
-	root.AddCommand(newKeygenCmd(), newVerifyCmd())
+	root.AddCommand(newKeygenCmd(), newVerifyCmd(), newDrillCmd(), newSweepCmd())
 	return root
 }
 
@@ -50,12 +52,21 @@ func exitCode(err error) int {
 	return 3
 }
 
-func run() int {
-	err := newRootCmd().Execute()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
+func run(args []string, stdout, stderr io.Writer) int {
+	root := newRootCmd()
+	root.SetArgs(args)
+	root.SetOut(stdout)
+	root.SetErr(stderr)
+	err := root.Execute()
+	var ee *exitError
+	// an exitError without a message has already reported itself (e.g. a drill verdict line)
+	if err != nil && !(errors.As(err, &ee) && ee.msg == "") {
+		fmt.Fprintln(stderr, "error:", err)
 	}
 	return exitCode(err)
 }
 
-func main() { os.Exit(run()) }
+func main() {
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
