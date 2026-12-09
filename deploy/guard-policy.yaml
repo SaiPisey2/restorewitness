@@ -1,4 +1,4 @@
-# Denies the restorewitness ServiceAccount any namespace create/delete outside rw- sandboxes.
+# Confines the restorewitness ServiceAccount to labelled rw- sandboxes.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -49,8 +49,12 @@ spec:
     - name: restorewitness-only
       expression: "request.userInfo.username == 'system:serviceaccount:restorewitness:restorewitness'"
   validations:
-    - expression: "request.namespace.startsWith('rw-')"
-      message: "restorewitness may only exec into rw- sandbox namespaces"
+    - expression: >-
+        request.namespace.startsWith('rw-') &&
+        has(namespaceObject.metadata.labels) &&
+        'restorewitness.dev/sandbox' in namespaceObject.metadata.labels &&
+        namespaceObject.metadata.labels['restorewitness.dev/sandbox'] == 'true'
+      message: "restorewitness may only exec into rw- namespaces labelled restorewitness.dev/sandbox=true"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -58,4 +62,76 @@ metadata:
   name: restorewitness-exec-sandbox-only
 spec:
   policyName: restorewitness-exec-sandbox-only
+  validationActions: ["Deny"]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: restorewitness-restore-sandbox-only
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["velero.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["restores"]
+  matchConditions:
+    - name: restorewitness-only
+      expression: "request.userInfo.username == 'system:serviceaccount:restorewitness:restorewitness'"
+  validations:
+    - expression: >-
+        has(object.metadata.labels) &&
+        'restorewitness.dev/sandbox' in object.metadata.labels &&
+        object.metadata.labels['restorewitness.dev/sandbox'] == 'true' &&
+        'restorewitness.dev/run' in object.metadata.labels &&
+        object.metadata.labels['restorewitness.dev/run'] != ''
+      message: "restorewitness may only create Restores labelled restorewitness.dev/sandbox=true with a restorewitness.dev/run label"
+    - expression: "has(object.spec.includeClusterResources) && object.spec.includeClusterResources == false"
+      message: "restorewitness Restores must set includeClusterResources: false"
+    # An absent includedNamespaces means every namespace in the backup.
+    - expression: >-
+        has(object.spec.namespaceMapping) &&
+        has(object.spec.includedNamespaces) && size(object.spec.includedNamespaces) > 0 &&
+        object.spec.includedNamespaces.all(n, n in object.spec.namespaceMapping) &&
+        object.spec.namespaceMapping.all(k, object.spec.namespaceMapping[k].startsWith('rw-'))
+      message: "restorewitness Restores must map every included namespace to an rw- namespace"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: restorewitness-restore-sandbox-only
+spec:
+  policyName: restorewitness-restore-sandbox-only
+  validationActions: ["Deny"]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: restorewitness-netpol-sandbox-only
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["networking.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["networkpolicies"]
+  matchConditions:
+    - name: restorewitness-only
+      expression: "request.userInfo.username == 'system:serviceaccount:restorewitness:restorewitness'"
+  validations:
+    - expression: >-
+        request.namespace.startsWith('rw-') &&
+        has(namespaceObject.metadata.labels) &&
+        'restorewitness.dev/sandbox' in namespaceObject.metadata.labels &&
+        namespaceObject.metadata.labels['restorewitness.dev/sandbox'] == 'true'
+      message: "restorewitness may only create NetworkPolicies in rw- namespaces labelled restorewitness.dev/sandbox=true"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: restorewitness-netpol-sandbox-only
+spec:
+  policyName: restorewitness-netpol-sandbox-only
   validationActions: ["Deny"]

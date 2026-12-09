@@ -90,10 +90,15 @@ func Validate(d *Drill) error {
 		return verr("spec.checks", "must not be empty")
 	}
 	names := map[string]bool{}
+	hasExec := false
 	for i := range s.Checks {
 		if err := validateCheck(i, &s.Checks[i], inNS, names); err != nil {
 			return err
 		}
+		hasExec = hasExec || s.Checks[i].Exec != nil
+	}
+	if !hasExec {
+		return verr("spec.checks", "at least one exec (data) check is required")
 	}
 	return nil
 }

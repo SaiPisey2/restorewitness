@@ -117,6 +117,14 @@ spec:
   checks:
     - name: postgres-ready
       podsReady: {namespace: orders, selector: "app=postgres"}
+    - name: orders-table-has-rows
+      exec:
+        namespace: orders
+        selector: "app=postgres"
+        container: postgres
+        command: ["psql", "-U", "postgres", "-tAc", "select count(*) from orders"]
+        expect: {exitCode: 0, stdoutRegex: "^[1-9][0-9]*\\s*$"}
+        redact: true
   compliance: ["SOC2:A1.3"]
 ```
 
@@ -132,13 +140,13 @@ Unknown fields are rejected. A bad file exits with code 3.
 | `spec.velero.backup.latestFrom.schedule` | none | Newest Completed backup of this schedule. |
 | `spec.velero.backup.latestFrom.includesNamespace` | none | Newest Completed backup that includes this namespace. Must be listed in `spec.namespaces`. Set exactly one of `schedule` and `includesNamespace`. |
 | `spec.namespaces` | required | Source namespaces to restore. Each becomes `<prefix><name>-<runID>`. |
-| `spec.sandbox.prefix` | `rw-` | Prefix for sandbox namespaces. Lowercase letters, digits and dashes, ending in `-`. |
+| `spec.sandbox.prefix` | `rw-` | Prefix for sandbox namespaces. Lowercase letters, digits and dashes, ending in `-`. The guard policies in `deploy/` assume `rw-`; change them if you change the prefix. |
 | `spec.sandbox.networkPolicy` | `deny-all` | `deny-all` creates a deny-all NetworkPolicy in each sandbox. `none` skips it. |
 | `spec.sandbox.keep` | `false` | Keep the sandbox and the Restore after the drill, for debugging. A warning is recorded. |
 | `spec.restore.excludedResources` | none | Extra resources to exclude, added to the default list (see the safety model). |
 | `spec.objectives.rto` | required | Recovery time objective, for example `30m`. Must be above zero. |
 | `spec.objectives.rpo` | required | Recovery point objective, for example `24h`. The age of the backup is compared with it. |
-| `spec.checks` | required | One or more checks. Names must be unique. |
+| `spec.checks` | required | One or more checks. Names must be unique. At least one must be an `exec` check, run against the restored pods; otherwise the file is rejected. |
 | `spec.compliance` | none | Free-text control tags copied into the report, for example `SOC2:A1.3`. |
 
 Every check namespace must be one of `spec.namespaces`. Use the source name. restorewitness runs the check in the matching sandbox.
@@ -257,7 +265,13 @@ A restore drill is a write operation on your cluster, so the tool is built to st
 - **Deny-all NetworkPolicy.** Each sandbox gets a `rw-deny-all` policy (ingress and egress) unless you set `networkPolicy: none`. It only works if your CNI enforces NetworkPolicy. The e2e test confirms egress is blocked on kind.
 - **Cleanup waits for the Restore.** On exit, including Ctrl-C and SIGTERM, the drill waits up to 3 minutes for a running Restore to finish before it deletes the sandboxes and the Restore. This avoids deleting namespaces while Velero is still writing into them. A second Ctrl-C does not abort cleanup.
 - **Sweep.** If the process is killed, run `restorewitness sweep`. It deletes labelled sandbox namespaces and labelled Restores older than `--older-than` (default 6h) in `--velero-namespace` (default `velero`). Use `--dry-run` to list them first. Namespaces that only match the `rw-` prefix but lack the labels are left alone. The CronJob runs sweep in an init container.
-- **Guard policies.** `deploy/guard-policy.yaml` has two ValidatingAdmissionPolicies bound to the restorewitness ServiceAccount. `restorewitness-sandbox-only` denies namespace create and delete unless the name starts with `rw-` and carries the sandbox label. `restorewitness-exec-sandbox-only` denies `pods/exec` outside `rw-` namespaces. They need Kubernetes 1.30 or later, where ValidatingAdmissionPolicy is GA. Both fail closed.
+- **Guard policies.** `deploy/guard-policy.yaml` has four ValidatingAdmissionPolicies. They apply only to requests from the `restorewitness/restorewitness` ServiceAccount, deny the request (`validationActions: Deny`) and fail closed (`failurePolicy: Fail`). They assume the default `rw-` prefix.
+  - `restorewitness-sandbox-only`: namespace create and delete are denied unless the name starts with `rw-` and the namespace carries `restorewitness.dev/sandbox=true`.
+  - `restorewitness-exec-sandbox-only`: `pods/exec` is denied unless the namespace starts with `rw-` and carries `restorewitness.dev/sandbox=true`.
+  - `restorewitness-restore-sandbox-only`: Velero Restore create is denied unless the Restore carries `restorewitness.dev/sandbox=true` and a non-empty `restorewitness.dev/run` label, sets `includeClusterResources: false`, lists `includedNamespaces`, maps every one of them in `namespaceMapping`, and every mapping target starts with `rw-`. It does not check `backupName` or `excludedResources`.
+  - `restorewitness-netpol-sandbox-only`: NetworkPolicy create is denied unless the namespace starts with `rw-` and carries `restorewitness.dev/sandbox=true`.
+
+  Restore and NetworkPolicy delete, and reads, are not guarded by a policy; RBAC limits them. The policies need Kubernetes 1.30 or later, where ValidatingAdmissionPolicy is GA.
 - **Least-privilege RBAC.** `deploy/rbac.yaml` grants only what the drill uses: get and list on Backups; create, get, list and delete on Restores; get, list, create and delete on namespaces; create and get on NetworkPolicies; get and list on pods; create on `pods/exec`; and `get` on the kinds you check with `resourceExists`. Namespace and exec rights are cluster-wide, which is why the guard policies exist. Apply both.
 
 ## Run in the cluster
@@ -320,7 +334,7 @@ make e2e    # end-to-end test on kind
 - a bundle with a changed file fails `verify` with exit 1;
 - sandbox namespaces and `rw-` Restores are gone after both drills, and the source namespace is unchanged (same UID and resourceVersion);
 - the restored pod cannot reach the network (deny-all is enforced);
-- the guard policy denies the ServiceAccount creating a namespace outside `rw-`, allows labelled `rw-` namespaces, and denies exec outside `rw-` namespaces;
+- the guard policies deny the ServiceAccount creating a namespace outside `rw-`, allow labelled `rw-` namespaces, deny exec outside `rw-` namespaces, deny a Restore without `namespaceMapping`, and deny a NetworkPolicy in a source namespace;
 - `sweep` removes an orphaned labelled sandbox and leaves an unlabelled `rw-` namespace alone.
 
 Set `KEEP_CLUSTER=1` to keep the cluster, or `FRESH=1` to recreate it.

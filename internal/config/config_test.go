@@ -213,6 +213,18 @@ func TestValidateOK(t *testing.T) {
 	}
 }
 
+func TestValidateRequiresExecCheck(t *testing.T) {
+	d := baseDrill()
+	d.Spec.Checks = d.Spec.Checks[:2]
+	var ve *ValidationError
+	if err := Validate(d); !errors.As(err, &ve) {
+		t.Fatalf("err = %v", err)
+	}
+	if ve.Field != "spec.checks" || ve.Msg != "at least one exec (data) check is required" {
+		t.Errorf("got %q: %q", ve.Field, ve.Msg)
+	}
+}
+
 func TestValidationErrorString(t *testing.T) {
 	e := &ValidationError{Field: "spec.checks[2].exec.command", Msg: "must not be empty"}
 	if e.Error() != "spec.checks[2].exec.command: must not be empty" {

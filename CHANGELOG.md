@@ -16,7 +16,8 @@ First release.
 - Prometheus textfile metrics and optional push to a Pushgateway (`--pushgateway`).
 - Safety model: sandbox gate, deny-all NetworkPolicy, default excluded resource list, cleanup that waits for the Restore to finish, and `restorewitness sweep` for leftovers from crashed runs.
 - `restorewitness mcp`: read-only MCP server over a run history directory with `list_runs`, `get_run` and `verify_run`.
-- Deploy manifests in `deploy/`: namespace, least-privilege RBAC, ValidatingAdmissionPolicies that confine the ServiceAccount to `rw-` sandboxes, and a nightly CronJob.
+- Deploy manifests in `deploy/`: namespace, least-privilege RBAC, a nightly CronJob, and four ValidatingAdmissionPolicies for the ServiceAccount. They deny namespace create and delete, `pods/exec` and NetworkPolicy create outside `rw-` namespaces labelled `restorewitness.dev/sandbox=true`, and deny Restore create unless it is labelled, excludes cluster resources and maps every included namespace to an `rw-` namespace.
+- A drill must have at least one `exec` check; a drill with only `podsReady` or `resourceExists` checks is rejected with exit code 3.
 - Container image (distroless, non-root), `make dist` release packaging and a krew manifest template.
 - End-to-end test on kind with Velero and an S3-compatible store (`make e2e`).
 

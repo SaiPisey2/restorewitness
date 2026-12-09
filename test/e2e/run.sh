@@ -212,6 +212,29 @@ YAML
 then pass "(f) SA creating labelled rw-x is allowed"; else fail "(f) SA creating labelled rw-x is allowed"; fi
 check "(f) SA deleting rw-x is allowed" k --as="$SA" delete namespace rw-x --wait=false
 k delete ns prod-x --ignore-not-found --wait=false >/dev/null 2>&1 || true
+# Server dry-run still runs admission, so a wrongly allowed request changes nothing.
+deny_as_sa() { # deny_as_sa DESC POLICY < manifest
+  local d="$1" p="$2" out
+  if out="$(k --as="$SA" create --dry-run=server -f - 2>&1)"; then
+    fail "$d (allowed)"
+  elif echo "$out" | grep -q "$p"; then pass "$d"
+  else fail "$d ($(echo "$out" | head -c 200))"; fi
+}
+deny_as_sa "(f) SA creating an unscoped Restore is denied" restorewitness-restore-sandbox-only <<YAML
+apiVersion: velero.io/v1
+kind: Restore
+metadata:
+  name: rw-unscoped
+  namespace: velero
+  labels: {restorewitness.dev/sandbox: "true", restorewitness.dev/run: abc123}
+spec: {backupName: $BACKUP, includeClusterResources: false}
+YAML
+deny_as_sa "(f) SA creating a NetworkPolicy in shop is denied" restorewitness-netpol-sandbox-only <<YAML
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: rw-probe, namespace: shop}
+spec: {podSelector: {}}
+YAML
 
 echo "== exec guard"
 set +e
