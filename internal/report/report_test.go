@@ -123,10 +123,29 @@ func TestRenderMarkdown(t *testing.T) {
 	r := sample()
 	r.Fingerprint = "SHA256:abc"
 	md := string(RenderMarkdown(r))
-	for _, want := range []string{"FAIL", "rto exceeded", "SOC2-A1.2", "| http | http | fail |", "restorewitness verify <bundle-dir> --expect SHA256:abc"} {
+	for _, want := range []string{"FAIL", "rto exceeded", "SOC2-A1.2", "| http | http | fail |",
+		"restorewitness verify <dir> --expect <fingerprint published by the drill operator>",
+		"Signed by (self-reported): SHA256:abc\n",
+		"Do not pin from this file; get the fingerprint from the operator out of band.",
+	} {
 		if !strings.Contains(md, want) {
 			t.Errorf("markdown missing %q:\n%s", want, md)
 		}
+	}
+	if strings.Contains(md, "--expect SHA256:abc") {
+		t.Errorf("markdown suggests pinning the self-reported key:\n%s", md)
+	}
+}
+
+func TestRenderMarkdownFlattensListItems(t *testing.T) {
+	r := sample()
+	r.Warnings = []string{"line one\nline two\r\n- injected"}
+	md := string(RenderMarkdown(r))
+	if !strings.Contains(md, "- line one line two  - injected\n") {
+		t.Errorf("list item not flattened:\n%s", md)
+	}
+	if strings.Contains(md, "\n- injected") {
+		t.Errorf("newline in item created a new list entry:\n%s", md)
 	}
 }
 

@@ -12,9 +12,12 @@ func fmtSecs(v *float64) string {
 	return fmt.Sprintf("%.1fs", *v)
 }
 
-func cell(s string) string {
-	s = strings.ReplaceAll(s, "|", `\|`)
+func flatten(s string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(s, "\r", " "), "\n", " ")
+}
+
+func cell(s string) string {
+	return flatten(strings.ReplaceAll(s, "|", `\|`))
 }
 
 func section(b *strings.Builder, title string, items []string) {
@@ -23,7 +26,7 @@ func section(b *strings.Builder, title string, items []string) {
 	}
 	fmt.Fprintf(b, "\n## %s\n\n", title)
 	for _, it := range items {
-		fmt.Fprintf(b, "- %s\n", it)
+		fmt.Fprintf(b, "- %s\n", flatten(it))
 	}
 }
 
@@ -51,14 +54,14 @@ func RenderMarkdown(r *Report) []byte {
 	section(&b, "Warnings", r.Warnings)
 	section(&b, "Compliance", r.Compliance)
 
-	fp := r.Fingerprint
-	if fp == "" {
-		fp = "<fingerprint>"
-	}
 	b.WriteString("\n## How to verify\n\n")
 	if r.EphemeralKey {
-		b.WriteString("This run was signed with an ephemeral key; the fingerprint below is only as trustworthy as where you obtained it.\n\n")
+		b.WriteString("This run was signed with an ephemeral key, so no operator can vouch for it.\n\n")
 	}
-	fmt.Fprintf(&b, "```\nrestorewitness verify <bundle-dir> --expect %s\n```\n", fp)
+	b.WriteString("```\nrestorewitness verify <dir> --expect <fingerprint published by the drill operator>\n```\n\n")
+	if r.Fingerprint != "" {
+		fmt.Fprintf(&b, "Signed by (self-reported): %s\n\n", r.Fingerprint)
+	}
+	b.WriteString("Do not pin from this file; get the fingerprint from the operator out of band.\n")
 	return []byte(b.String())
 }
