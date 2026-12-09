@@ -188,3 +188,52 @@ func TestServerToolCalls(t *testing.T) {
 		t.Fatalf("traversal should be a tool error: %v %+v", err, res)
 	}
 }
+
+func TestGetRunVerified(t *testing.T) {
+	ctx := context.Background()
+	runs := t.TempDir()
+	priv, _ := evidence.GenerateKey()
+	good := mkRun(t, runs, "a", time.Now().UTC(), report.Pass, priv)
+	bad := mkRun(t, runs, "b", time.Now().UTC(), report.Pass, priv)
+	if err := os.WriteFile(filepath.Join(runs, bad, "report.json"), []byte(`{"drill":"b","verdict":"PASS"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, ct := mcp.NewInMemoryTransports()
+	srv := New(runs, "test")
+	if _, err := srv.Connect(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "c", Version: "1"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	tools, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range tools.Tools {
+		if tool.Name == "get_run" && !strings.Contains(tool.Description, "verify_run") {
+			t.Errorf("get_run description lacks the trust note: %q", tool.Description)
+		}
+	}
+	for id, want := range map[string]bool{good: true, bad: false} {
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "get_run", Arguments: map[string]any{"id": id}})
+		if err != nil || res.IsError {
+			t.Fatalf("%s: %v %+v", id, err, res)
+		}
+		b, _ := json.Marshal(res.StructuredContent)
+		var out struct {
+			Verified *bool `json:"verified"`
+			Report   struct {
+				Drill string `json:"drill"`
+			} `json:"report"`
+		}
+		if err := json.Unmarshal(b, &out); err != nil {
+			t.Fatal(err)
+		}
+		if out.Verified == nil || *out.Verified != want || out.Report.Drill == "" {
+			t.Errorf("%s: got %s, want verified=%v", id, b, want)
+		}
+	}
+}

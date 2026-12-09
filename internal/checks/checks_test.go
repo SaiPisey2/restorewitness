@@ -67,7 +67,7 @@ func TestPodsReadyCounts(t *testing.T) {
 	env := newEnv(nil,
 		pod("rw-prod", "a", true, app), pod("rw-prod", "b", true, app), pod("rw-prod", "c", false, app))
 	r := Run(context.Background(), env, podsCheck(3))
-	if r.Status != StatusFail || r.Message != "2/3 ready pods, want 3" {
+	if r.Status != StatusFail || r.Message != "2 ready pods, want at least 3" {
 		t.Fatalf("got %+v", r)
 	}
 	if r := Run(context.Background(), env, podsCheck(2)); r.Status != StatusPass {

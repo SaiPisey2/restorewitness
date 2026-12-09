@@ -18,6 +18,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -667,4 +668,37 @@ func TestRunCreateRestoreErrorCleansSandbox(t *testing.T) {
 	}
 	verifyBundle(t, dir, e.priv)
 	assertCleaned(t, e)
+}
+
+// TestRunCreateRestoreRejectedNotTouched: a Restore whose create failed was never ours, so cleanup must not wait on or delete it.
+func TestRunCreateRestoreRejectedNotTouched(t *testing.T) {
+	gr := velero.RestoreGVR.GroupResource()
+	for name, cerr := range map[string]error{
+		"forbidden":     apierrors.NewForbidden(gr, "rw-x", fmt.Errorf("denied by policy")),
+		"invalid":       apierrors.NewInvalid(schema.GroupKind{Group: "velero.io", Kind: "Restore"}, "rw-x", nil),
+		"alreadyExists": apierrors.NewAlreadyExists(gr, "rw-x"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, "Completed", backupObj("nightly-1", time.Now().Add(-time.Hour)))
+			e.dyn.PrependReactor("create", "restores", func(clienttesting.Action) (bool, runtime.Object, error) {
+				return true, nil, cerr
+			})
+			r, _, err := Run(context.Background(), loadDrill(t, "15m"), e.deps(), e.opts())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.Verdict != report.Error {
+				t.Fatalf("verdict %s", r.Verdict)
+			}
+			if hasWarning(r, "still running") {
+				t.Fatalf("false warning: %q", r.Warnings)
+			}
+			for _, a := range e.dyn.Actions() {
+				if a.GetResource().Resource == "restores" && a.GetVerb() != "create" {
+					t.Errorf("unexpected %s on restores", a.GetVerb())
+				}
+			}
+			assertCleaned(t, e)
+		})
+	}
 }

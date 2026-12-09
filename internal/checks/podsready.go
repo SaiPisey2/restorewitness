@@ -53,7 +53,7 @@ func runPodsReady(ctx context.Context, env Env, p *config.PodsReady) Result {
 		min = config.DefaultPodsReadyMin
 	}
 	if len(ready) < min {
-		return Result{Status: StatusFail, Message: fmt.Sprintf("%d/%d ready pods, want %d", len(ready), min, min)}
+		return Result{Status: StatusFail, Message: fmt.Sprintf("%d ready pods, want at least %d", len(ready), min)}
 	}
 	return Result{Status: StatusPass, Message: fmt.Sprintf("%d ready pods", len(ready))}
 }

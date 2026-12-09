@@ -13,7 +13,7 @@ import (
 )
 
 // WriteBundle writes and signs the evidence bundle under outDir and returns its path.
-func WriteBundle(outDir string, r *Report, priv ed25519.PrivateKey, now time.Time) (string, error) {
+func WriteBundle(outDir string, r *Report, priv ed25519.PrivateKey, now time.Time) (path string, err error) {
 	rep := *r
 	if rep.Schema == "" {
 		rep.Schema = Schema
@@ -27,6 +27,11 @@ func WriteBundle(outDir string, r *Report, priv ed25519.PrivateKey, now time.Tim
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		return "", err
 	}
+	defer func() {
+		if err != nil {
+			os.RemoveAll(dir) // an unsigned partial bundle must not look like evidence
+		}
+	}()
 
 	js, err := json.MarshalIndent(rep, "", "  ")
 	if err != nil {

@@ -19,6 +19,11 @@ type idIn struct {
 	ID string `json:"id" jsonschema:"run id (the bundle directory name)"`
 }
 
+type getOut struct {
+	Verified bool           `json:"verified" jsonschema:"bundle hashes and signature check out; the key is not pinned"`
+	Report   *report.Report `json:"report"`
+}
+
 type verifyIn struct {
 	ID                string `json:"id" jsonschema:"run id (the bundle directory name)"`
 	ExpectFingerprint string `json:"expectFingerprint,omitempty" jsonschema:"pin the signing key, SHA256:..."`
@@ -43,10 +48,16 @@ func New(runsDir, version string) *mcp.Server {
 			runs, err := ListRuns(runsDir)
 			return nil, listOut{Runs: runs}, err
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "get_run", Description: "Get the full report of one run", Annotations: ro("Get run")},
-		func(_ context.Context, _ *mcp.CallToolRequest, in idIn) (*mcp.CallToolResult, *report.Report, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "get_run", Annotations: ro("Get run"),
+		Description: "Get the full report of one run. verified checks the bundle against the key inside it, so the report " +
+			"contents are only trustworthy when verify_run with a pinned expectFingerprint returns ok"},
+		func(_ context.Context, _ *mcp.CallToolRequest, in idIn) (*mcp.CallToolResult, getOut, error) {
 			r, err := GetRun(runsDir, in.ID)
-			return nil, r, err
+			if err != nil {
+				return nil, getOut{}, err
+			}
+			v, err := VerifyRun(runsDir, in.ID, "")
+			return nil, getOut{Verified: err == nil && v.OK, Report: r}, nil
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "verify_run", Description: "Verify the signed evidence bundle of one run", Annotations: ro("Verify run")},
 		func(_ context.Context, _ *mcp.CallToolRequest, in verifyIn) (*mcp.CallToolResult, verifyOut, error) {

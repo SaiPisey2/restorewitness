@@ -303,7 +303,7 @@ A failed drill makes the Job fail, so your usual Job-failure alerting works. Add
 | Tool | Input | Returns |
 |---|---|---|
 | `list_runs` | none | Runs, newest first, with id, drill, verdict, start time, RTO and backup age. |
-| `get_run` | `id` | The full report of one run. |
+| `get_run` | `id` | `verified` (the bundle checks out against the key inside it, not pinned) and `report`, the full report of one run. Trust the report only when `verify_run` with a pinned `expectFingerprint` is ok. |
 | `verify_run` | `id`, optional `expectFingerprint` | Whether the bundle verifies, the fingerprint, whether the key was pinned, and any problems. |
 
 The run id is the bundle directory name. Example client configuration:
@@ -344,6 +344,7 @@ Set `KEEP_CLUSTER=1` to keep the cluster, or `FRESH=1` to recreate it.
 ## Limitations
 
 - Velero only. Other backup tools are not supported.
+- Only Velero file-system backup is exercised by the e2e test. Restores from CSI volume snapshots are untested.
 - Three check types: `podsReady`, `resourceExists` and `exec`. There is no HTTP check. Use `exec` with a command that talks to the app from inside the pod.
 - Velero file-system backup skips `hostPath` and `local` volumes, which includes local-path provisioner volumes. Data on those volumes is not in the backup, so a restore drill cannot prove it.
 - Services are not restored, so checks cannot go through a Service. Use `exec`.

@@ -19,6 +19,8 @@ spec:
         spec:
           serviceAccountName: restorewitness
           restartPolicy: Never
+          # Cleanup on SIGTERM: up to 3m waiting for the Restore plus 2m of deletes.
+          terminationGracePeriodSeconds: 330
           securityContext:
             runAsNonRoot: true
             runAsUser: 65532
@@ -39,6 +41,8 @@ spec:
                 readOnlyRootFilesystem: true
                 capabilities:
                   drop: ["ALL"]
+              volumeMounts:
+                - {name: tmp, mountPath: /tmp}
           containers:
             - name: drill
               image: ghcr.io/saipisey2/restorewitness:v0.1.0

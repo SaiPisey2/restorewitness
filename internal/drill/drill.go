@@ -249,8 +249,7 @@ func (s *runner) execute(ctx context.Context) {
 	}
 
 	if err := velero.CreateRestore(ctx, s.deps.Dynamic, s.restore); err != nil {
-		// a pre-existing Restore of that name is not ours to delete
-		s.restoreCreated = !apierrors.IsAlreadyExists(err)
+		// a failed create left nothing of ours; an AlreadyExists Restore is not ours to touch
 		s.fatal(err)
 		s.skipChecks("drill error")
 		return

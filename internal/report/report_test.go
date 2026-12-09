@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"encoding/xml"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -202,5 +203,23 @@ func TestMetricsInputMatchesBundle(t *testing.T) {
 	prom, _ := os.ReadFile(filepath.Join(dir, "metrics.prom"))
 	if !bytes.Equal(prom, metrics.Render(in)) {
 		t.Fatal("metrics.prom differs from metrics.Render(MetricsInput(r))")
+	}
+}
+
+func TestWriteBundleRemovesDirOnError(t *testing.T) {
+	priv, err := evidence.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := t.TempDir()
+	r := sample()
+	nan := math.NaN()
+	r.Measured.RTOSeconds = &nan // json cannot encode NaN, so the write fails after the dir exists
+	if _, err := WriteBundle(out, r, priv, time.Now()); err == nil {
+		t.Fatal("expected error")
+	}
+	ents, _ := os.ReadDir(out)
+	if len(ents) != 0 {
+		t.Errorf("partial bundle left behind: %v", ents)
 	}
 }
