@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"testing"
@@ -22,5 +23,12 @@ func TestExitCode(t *testing.T) {
 		if got := exitCode(c.err); got != c.want {
 			t.Errorf("exitCode(%v) = %d, want %d", c.err, got, c.want)
 		}
+	}
+}
+
+func TestMCPRequiresRuns(t *testing.T) {
+	var out, errb bytes.Buffer
+	if code := run([]string{"mcp"}, &out, &errb); code != 3 {
+		t.Fatalf("code=%d stderr=%s", code, errb.String())
 	}
 }
