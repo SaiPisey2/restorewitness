@@ -16,7 +16,7 @@ spec:
     - selector:
         matchLabels: {os: linux, arch: amd64}
       uri: https://github.com/SaiPisey2/restorewitness/releases/download/v0.1.0/restorewitness_v0.1.0_linux_amd64.tar.gz
-      sha256: TODO
+      sha256: e35da1925b1a360c2be2d9657795c9a4fce80d0d672a191060b67b03971fcfd3
       bin: restorewitness
       files:
         - {from: restorewitness, to: .}
@@ -24,7 +24,7 @@ spec:
     - selector:
         matchLabels: {os: linux, arch: arm64}
       uri: https://github.com/SaiPisey2/restorewitness/releases/download/v0.1.0/restorewitness_v0.1.0_linux_arm64.tar.gz
-      sha256: TODO
+      sha256: 5902465c22d93b2f39d4b5e52fc6d96fc170d6ba56d00be54b3e66399e7bff58
       bin: restorewitness
       files:
         - {from: restorewitness, to: .}
@@ -32,7 +32,7 @@ spec:
     - selector:
         matchLabels: {os: darwin, arch: amd64}
       uri: https://github.com/SaiPisey2/restorewitness/releases/download/v0.1.0/restorewitness_v0.1.0_darwin_amd64.tar.gz
-      sha256: TODO
+      sha256: 0791234335336db72e9b804734caa597b8679c4f3f57223bcd408d1d02bc86f5
       bin: restorewitness
       files:
         - {from: restorewitness, to: .}
@@ -40,7 +40,7 @@ spec:
     - selector:
         matchLabels: {os: darwin, arch: arm64}
       uri: https://github.com/SaiPisey2/restorewitness/releases/download/v0.1.0/restorewitness_v0.1.0_darwin_arm64.tar.gz
-      sha256: TODO
+      sha256: a9d66f048d01fbd3416e3bf64ca24c6cb968c1e994c87c85e083d04c8a9a294c
       bin: restorewitness
       files:
         - {from: restorewitness, to: .}
