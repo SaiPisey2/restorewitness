@@ -34,6 +34,7 @@ func newRootCmd() *cobra.Command {
 			fmt.Fprintf(cmd.OutOrStdout(), "restorewitness %s\n", version)
 		},
 	})
+	root.AddCommand(newKeygenCmd(), newVerifyCmd())
 	return root
 }
 
