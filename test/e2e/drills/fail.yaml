@@ -4,7 +4,7 @@ metadata: {name: shop}
 spec:
   velero: {backup: {name: __BACKUP__}}
   namespaces: [shop]
-  objectives: {rto: 1m, rpo: 24h}
+  objectives: {rto: 5m, rpo: 24h}
   checks:
   - name: db-ready
     podsReady: {namespace: shop, selector: app=shop-db}
@@ -20,6 +20,6 @@ spec:
     exec:
       namespace: shop
       selector: app=shop-db
-      command: ["sh","-c","wget -T 3 -q -O- http://s3.s3.svc:8333/ >/dev/null 2>&1; echo $?"]
+      command: ["sh","-c","nc -z -w 3 __S3_IP__ 8333 >/dev/null 2>&1; echo $?"]
       expect: {exitCode: 0, stdoutRegex: '^[1-9][0-9]*\s*$'}
   compliance: ["SOC2:A1.3","ISO27001:A.8.13"]

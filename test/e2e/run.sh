@@ -8,7 +8,11 @@
 #    so data that survives the restore proves the backup+restore round trip.
 #  - The shop workload is a Deployment, not a StatefulSet, for the same reason.
 #  - sweep uses --older-than 1s: the CLI rejects 0s (exit 3), so the test sleeps 2s first.
-#  - The egress-blocked check is kept: the restore sandbox NetworkPolicy is enforced in kind.
+#  - The egress-blocked check is kept: the sandbox NetworkPolicy is enforced in kind.
+#
+#  - The egress probe is `nc -z` against the S3 ClusterIP (no DNS ambiguity), with a positive
+#    control from the source pod proving the same probe connects outside the sandbox.
+#  - The fail drill runs with a 5m timeout: a permanently failing check retries until it.
 #
 # Env: KIND_CLUSTER (default rw-e2e), FRESH=1 recreate the cluster, KEEP_CLUSTER=1 never delete it.
 set -euo pipefail
@@ -17,7 +21,7 @@ KIND_CLUSTER="${KIND_CLUSTER:-rw-e2e}"
 CTX="kind-${KIND_CLUSTER}"
 VELERO_CHART_VERSION="12.2.5"   # Velero 1.18.2; plugin image is pinned in velero-values.yaml
 BUSYBOX_IMAGE="busybox:1.37"
-S3_IMAGE="chrislusf/seaweedfs:latest"
+S3_IMAGE="chrislusf/seaweedfs:4.57"
 SA="system:serviceaccount:restorewitness:restorewitness"
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -43,6 +47,11 @@ cleanup() {
   if [ "$CREATED" = 1 ] && [ "${KEEP_CLUSTER:-0}" != 1 ]; then
     kind delete cluster --name "$KIND_CLUSTER" >/dev/null 2>&1 || true
   fi
+  if [ "$rc" != 0 ] || [ "$FAILS" != 0 ]; then
+    for f in "$WORK"/*.stderr "$WORK"/*.out; do
+      [ -s "$f" ] && { echo "---- $f"; tail -40 "$f"; }
+    done
+  fi
   rm -rf "$WORK"
   exit $rc
 }
@@ -60,21 +69,28 @@ if [ "${FRESH:-0}" = 1 ]; then kind delete cluster --name "$KIND_CLUSTER" >/dev/
 if ! kind get clusters 2>/dev/null | grep -qx "$KIND_CLUSTER"; then
   kind create cluster --name "$KIND_CLUSTER" --wait 120s
   CREATED=1
-  for img in "$BUSYBOX_IMAGE" "$S3_IMAGE"; do
-    docker image inspect "$img" >/dev/null 2>&1 || docker pull "$img"
-    kind load docker-image "$img" --name "$KIND_CLUSTER"
-  done
 fi
+NODE="${KIND_CLUSTER}-control-plane"
+case "$(docker info --format '{{.Architecture}}')" in aarch64|arm64) PLAT=linux/arm64 ;; *) PLAT=linux/amd64 ;; esac
+for img in "$BUSYBOX_IMAGE" "$S3_IMAGE"; do
+  repo="${img%:*}"; tag="${img##*:}"
+  docker exec "$NODE" crictl images 2>/dev/null | awk -v r="$repo" -v t="$tag" '$1 ~ r"$" && $2 == t {f=1} END {exit !f}' && continue
+  docker image inspect "$img" >/dev/null 2>&1 || docker pull "$img"
+  # single-platform save: `kind load` fails on multi-arch images from the containerd image store
+  docker save --platform "$PLAT" "$img" | docker exec --privileged -i "$NODE" ctr -n k8s.io images import - >/dev/null
+done
 
 echo "== s3"
 k apply -f "$E2E/manifests/s3.yaml" >/dev/null
 k -n s3 rollout status deploy/s3 --timeout=180s
 sleep 5
+bucket=0
 for i in 1 2 3 4 5 6; do
   k -n s3 exec deploy/s3 -- sh -c 'echo "s3.bucket.create -name velero" | weed shell -master=localhost:9333' >/dev/null 2>&1 || true
-  if k -n s3 exec deploy/s3 -- sh -c 'echo "s3.bucket.list" | weed shell -master=localhost:9333' 2>&1 | grep -q velero; then break; fi
+  if k -n s3 exec deploy/s3 -- sh -c 'echo "s3.bucket.list" | weed shell -master=localhost:9333' 2>&1 | grep -q velero; then bucket=1; break; fi
   sleep 5
 done
+[ "$bucket" = 1 ] || { echo "could not create bucket velero" >&2; exit 1; }
 
 echo "== velero"
 helm repo add vmware-tanzu https://vmware-tanzu.github.io/helm-charts >/dev/null 2>&1 || true
@@ -88,6 +104,8 @@ done
 expect_eq "velero backup location available" "$(k -n velero get backupstoragelocation default -o jsonpath='{.status.phase}')" Available
 
 echo "== app + backup"
+# S3 is emptyDir-backed: after a restart the bucket is empty, so drop stale repo CRs and let Velero re-init.
+k -n velero delete backuprepositories.velero.io --all --ignore-not-found >/dev/null
 k apply -f "$E2E/manifests/app.yaml" >/dev/null
 for i in $(seq 1 60); do
   [ "$(k -n shop get pod -l app=shop-db -o jsonpath='{.items[0].status.phase}' 2>/dev/null)" = Running ] && break
@@ -108,7 +126,11 @@ expect_eq "backup $BACKUP completed" "$phase" Completed
 pvb="$(k -n velero get podvolumebackups -l "velero.io/backup-name=$BACKUP" -o jsonpath='{.items[*].status.phase}')"
 expect_eq "backup has a completed pod volume backup" "$pvb" Completed
 
-for d in pass fail; do sed "s/__BACKUP__/$BACKUP/" "$E2E/drills/$d.yaml" > "$WORK/$d.yaml"; done
+S3_IP="$(k -n s3 get svc s3 -o jsonpath='{.spec.clusterIP}')"
+for d in pass fail; do sed "s/__BACKUP__/$BACKUP/; s/__S3_IP__/$S3_IP/" "$E2E/drills/$d.yaml" > "$WORK/$d.yaml"; done
+# Positive control: the source pod reaches S3, so a blocked probe in the sandbox means the policy works.
+expect_eq "(e) control: source pod reaches S3 at $S3_IP:8333" \
+  "$(k -n shop exec deploy/shop-db -- sh -c "nc -z -w 3 $S3_IP 8333 >/dev/null 2>&1; echo \$?" | tr -d '[:space:]')" 0
 
 echo "== keys"
 FP="$("$BIN" keygen --out "$WORK/rw" | grep -o 'SHA256:[A-Za-z0-9+/]*' | head -1)"
@@ -140,6 +162,7 @@ echo "== pass drill"
 run_drill pass "$WORK/runs"
 expect_eq "(a) pass drill exits 0" "$RC" 0
 PASS_BUNDLE="$(bundle_of "$LINE")"
+[ -n "$PASS_BUNDLE" ] && [ -d "$PASS_BUNDLE" ] || { echo "no pass bundle (RC=$RC)" >&2; exit 1; }
 check "(a) pass drill prints a bundle directory" test -f "$PASS_BUNDLE/report.json"
 check "(a) verify --expect fingerprint succeeds" "$BIN" verify "$PASS_BUNDLE" --expect "$FP"
 expect_eq "(a) report verdict PASS" "$(jq -r .verdict "$PASS_BUNDLE/report.json")" PASS
@@ -150,9 +173,10 @@ check "(d) sandbox namespaces gone after pass drill" wait_no_sandboxes
 check "(d) no rw- restores left after pass drill" no_rw_restores
 
 echo "== fail drill"
-run_drill fail "$WORK/runs" 1m
+run_drill fail "$WORK/runs" 5m
 expect_eq "(b) fail drill exits 1" "$RC" 1
 FAIL_BUNDLE="$(bundle_of "$LINE")"
+[ -n "$FAIL_BUNDLE" ] && [ -d "$FAIL_BUNDLE" ] || { echo "no fail bundle (RC=$RC)" >&2; exit 1; }
 expect_eq "(b) report verdict FAIL" "$(jq -r .verdict "$FAIL_BUNDLE/report.json")" FAIL
 expect_eq "(b) rows-match is the failing check" "$(jq -r '.checks[] | select(.status=="fail") | .name' "$FAIL_BUNDLE/report.json")" rows-match
 check "(d) sandbox namespaces gone after fail drill" wait_no_sandboxes
@@ -219,9 +243,10 @@ metadata:
   name: rw-keepme
 YAML
 sleep 2
-"$BIN" sweep --context "$CTX" --older-than 1s >"$WORK/sweep.out" 2>&1 || true
+set +e; "$BIN" sweep --context "$CTX" --older-than 1s >"$WORK/sweep.out" 2>"$WORK/sweep.stderr"; src=$?; set -e
+expect_eq "(g) sweep exits 0" "$src" 0
 for i in $(seq 1 40); do k get ns rw-orphan-abc123 >/dev/null 2>&1 || break; sleep 3; done
-check "(g) sweep deleted the orphan sandbox" bash -c "! kubectl --context $CTX get ns rw-orphan-abc123"
+check "(g) sweep deleted the orphan sandbox (NotFound)" bash -c "kubectl --context $CTX get ns rw-orphan-abc123 2>&1 | grep -q NotFound"
 check "(g) sweep left the unlabelled rw- namespace alone" k get ns rw-keepme
 k delete ns rw-keepme --wait=false >/dev/null 2>&1 || true
 
