@@ -38,15 +38,33 @@ type RestoreStatus struct {
 
 // RestoreName returns rw-<drill>-<runID>, truncating drill to fit 63 characters.
 func RestoreName(drill, runID string) string {
-	max := 63 - len("rw-") - len("-") - len(runID)
-	if len(drill) > max {
-		drill = strings.TrimRight(drill[:max], "-.")
+	room := 63 - len("rw-") - len("-") - len(runID)
+	if room < 1 {
+		n := "rw-" + runID
+		if len(n) > 63 {
+			n = n[:63]
+		}
+		return n
+	}
+	if len(drill) > room {
+		drill = strings.TrimRight(drill[:room], "-.")
 	}
 	return "rw-" + drill + "-" + runID
 }
 
 // BuildRestore builds a Restore object that maps source namespaces into sandboxes.
-func BuildRestore(name, veleroNS, backup string, mapping, labels map[string]string, extraExcluded []string) *unstructured.Unstructured {
+func BuildRestore(name, veleroNS, backup string, mapping, labels map[string]string, extraExcluded []string) (*unstructured.Unstructured, error) {
+	if len(mapping) == 0 {
+		return nil, fmt.Errorf("restore %s: empty namespace mapping would restore into source namespaces", name)
+	}
+	for k, v := range mapping {
+		if k == "" || v == "" {
+			return nil, fmt.Errorf("restore %s: empty namespace in mapping %q -> %q", name, k, v)
+		}
+		if k == v {
+			return nil, fmt.Errorf("restore %s: namespace %s maps to itself", name, k)
+		}
+	}
 	included := make([]any, 0, len(mapping))
 	nm := make(map[string]any, len(mapping))
 	keys := make([]string, 0, len(mapping))
@@ -80,7 +98,7 @@ func BuildRestore(name, veleroNS, backup string, mapping, labels map[string]stri
 		},
 	}}
 	u.SetLabels(labels)
-	return u
+	return u, nil
 }
 
 // IsTerminal reports whether a Restore phase is final.
@@ -117,12 +135,15 @@ func GetRestore(ctx context.Context, dyn dynamic.Interface, ns, name string) (Re
 func WaitRestore(ctx context.Context, dyn dynamic.Interface, ns, name string, interval time.Duration) (RestoreStatus, error) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
+	fails := 0
 	for {
 		st, err := GetRestore(ctx, dyn, ns, name)
 		if err != nil {
-			return st, err
-		}
-		if IsTerminal(st.Phase) {
+			fails++
+			if fails > 3 {
+				return st, err
+			}
+		} else if fails = 0; IsTerminal(st.Phase) {
 			return st, nil
 		}
 		select {

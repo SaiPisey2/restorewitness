@@ -2,6 +2,7 @@ package velero
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -127,9 +128,12 @@ func TestRestoreNameTruncates(t *testing.T) {
 }
 
 func TestBuildRestoreSpec(t *testing.T) {
-	u := BuildRestore("rw-d-1", "velero", "b1",
+	u, err := BuildRestore("rw-d-1", "velero", "b1",
 		map[string]string{"b": "rw-b", "a": "rw-a"}, map[string]string{"restorewitness.dev/run": "1"},
 		[]string{"services", "secrets"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if u.GetNamespace() != "velero" || u.GetName() != "rw-d-1" || u.GetLabels()["restorewitness.dev/run"] != "1" {
 		t.Fatalf("metadata: %v", u.Object)
 	}
@@ -146,7 +150,7 @@ func TestBuildRestoreSpec(t *testing.T) {
 		t.Fatalf("mapping: %v", nm)
 	}
 	ex, _, _ := unstructured.NestedStringSlice(u.Object, "spec", "excludedResources")
-	if len(ex) != len(DefaultExcludedResources)+1 || ex[len(ex)-1] != "secrets" || ex[0] != "networkpolicies.networking.k8s.io" {
+	if len(ex) != len(DefaultExcludedResources)+1 || ex[len(ex)-1] != "secrets" || !slices.Equal(ex[:len(DefaultExcludedResources)], DefaultExcludedResources) {
 		t.Fatalf("excluded: %v", ex)
 	}
 }
@@ -167,9 +171,13 @@ func TestWaitRestoreTerminal(t *testing.T) {
 		u := restoreObj("PartiallyFailed", 2, 1)
 		cur, _ := dyn.Resource(RestoreGVR).Namespace("velero").Get(context.Background(), "r1", metav1.GetOptions{})
 		u.SetResourceVersion(cur.GetResourceVersion())
-		_, _ = dyn.Resource(RestoreGVR).Namespace("velero").Update(context.Background(), u, metav1.UpdateOptions{})
+		if _, err := dyn.Resource(RestoreGVR).Namespace("velero").Update(context.Background(), u, metav1.UpdateOptions{}); err != nil {
+			t.Errorf("update: %v", err)
+		}
 	}()
-	st, err := WaitRestore(context.Background(), dyn, "velero", "r1", 10*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	st, err := WaitRestore(ctx, dyn, "velero", "r1", 10*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,5 +196,53 @@ func TestWaitRestoreDeadline(t *testing.T) {
 	_, err := WaitRestore(ctx, dyn, "velero", "r1", 10*time.Millisecond)
 	if err == nil || !strings.Contains(err.Error(), "deadline") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestBuildRestoreRejectsEmptyMapping(t *testing.T) {
+	for _, m := range []map[string]string{nil, {}, {"": "rw-a"}, {"a": ""}} {
+		if _, err := BuildRestore("r", "velero", "b", m, nil, nil); err == nil {
+			t.Fatalf("mapping %v accepted", m)
+		}
+	}
+}
+
+func TestBuildRestoreRejectsIdentityMapping(t *testing.T) {
+	if _, err := BuildRestore("r", "velero", "b", map[string]string{"a": "rw-a", "prod": "prod"}, nil, nil); err == nil {
+		t.Fatal("identity mapping accepted")
+	}
+}
+
+func TestResolveNoCompletionTimestamp(t *testing.T) {
+	dyn := newFake(backupObj("b1", "Completed", "", nil))
+	_, err := ResolveBackup(context.Background(), dyn, "velero", config.BackupRef{Name: "b1"})
+	if err == nil || err.Error() != "backup b1 has no completionTimestamp" {
+		t.Fatalf("got %v", err)
+	}
+	_, err = ResolveBackup(context.Background(), dyn, "velero", config.BackupRef{LatestFrom: &config.LatestFrom{}})
+	if err == nil {
+		t.Fatal("latestFrom picked backup without timestamp")
+	}
+}
+
+func TestRestoreNameLongRunID(t *testing.T) {
+	if got := RestoreName("d", strings.Repeat("r", 80)); len(got) > 63 {
+		t.Fatalf("len %d", len(got))
+	}
+}
+
+func TestWaitRestoreToleratesTransientNotFound(t *testing.T) {
+	dyn := newFake()
+	go func() {
+		time.Sleep(25 * time.Millisecond)
+		if _, err := dyn.Resource(RestoreGVR).Namespace("velero").Create(context.Background(), restoreObj("Completed", 0, 0), metav1.CreateOptions{}); err != nil {
+			t.Errorf("create: %v", err)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	st, err := WaitRestore(ctx, dyn, "velero", "r1", 20*time.Millisecond)
+	if err != nil || st.Phase != "Completed" {
+		t.Fatalf("got %+v, %v", st, err)
 	}
 }

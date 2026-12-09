@@ -53,6 +53,9 @@ func ResolveBackup(ctx context.Context, dyn dynamic.Interface, ns string, ref co
 		if b.Phase != "Completed" {
 			return nil, fmt.Errorf("backup %s phase is %s, want Completed", b.Name, b.Phase)
 		}
+		if b.Completion.IsZero() {
+			return nil, fmt.Errorf("backup %s has no completionTimestamp", b.Name)
+		}
 		return b, nil
 	}
 	lf := ref.LatestFrom
@@ -66,7 +69,7 @@ func ResolveBackup(ctx context.Context, dyn dynamic.Interface, ns string, ref co
 	var best *Backup
 	for i := range list.Items {
 		b := fromUnstructured(&list.Items[i])
-		if b.Phase != "Completed" {
+		if b.Phase != "Completed" || b.Completion.IsZero() {
 			continue
 		}
 		if lf.Schedule != "" && b.Labels[scheduleLabel] != lf.Schedule {
