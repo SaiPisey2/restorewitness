@@ -1,0 +1,343 @@
+# restorewitness
+
+Prove your Velero backups restore. Signed evidence an auditor can verify.
+
+restorewitness restores a Velero backup into a throwaway sandbox namespace, checks that the restored data is really there, measures how long recovery took, and writes a signed evidence bundle. The sandbox is deleted when the drill ends.
+
+## Why
+
+A Velero backup with phase `Completed` does not mean you can restore it. The object store may be missing data, a volume may have been skipped, or the restored app may not start. You only know when you restore and look.
+
+Auditors ask for tested restores. Common references are SOC 2 A1.3, ISO 27001 A.8.13 and DORA Art. 12. restorewitness produces the evidence of a tested restore: what was restored, which checks ran, how long it took, and a signature over all of it. This evidence supports an audit. It does not certify compliance.
+
+## How a drill works
+
+```mermaid
+flowchart TD
+    A[Resolve backup<br/>by name or latestFrom] --> B[Safety gate<br/>prefix, not a source namespace, does not exist]
+    B --> C[Create sandbox namespace<br/>labelled, plus deny-all NetworkPolicy]
+    C --> D[Velero Restore<br/>namespaceMapping, excluded resources]
+    D --> E[Checks with retry<br/>until all pass or timeout]
+    E --> F[Verdict<br/>PASS / FAIL / ERROR]
+    F --> G[Cleanup<br/>wait for Restore, delete sandbox and Restore]
+    G --> H[Signed bundle + metrics]
+```
+
+## Install
+
+With Go:
+
+```sh
+go install github.com/SaiPisey2/restorewitness/cmd/restorewitness@v0.1.0
+```
+
+Release binaries for linux and darwin on amd64 and arm64 are attached to each GitHub release, with a `SHA256SUMS` file. Each tarball holds the binary, `LICENSE` and `README.md`.
+
+To build a container image:
+
+```sh
+docker build --build-arg VERSION=v0.1.0 -t restorewitness:v0.1.0 .
+```
+
+The image is distroless and runs as UID 65532. The `deploy/` manifests expect `ghcr.io/saipisey2/restorewitness:v0.1.0`.
+
+To use it as a kubectl plugin, name the binary `kubectl-restorewitness` and put it on your `PATH`. Then run `kubectl restorewitness drill ...`. A krew manifest template is in `plugins/restorewitness.yaml`. It is not in the krew index.
+
+## Quickstart
+
+You need a cluster with Velero installed and at least one Completed backup.
+
+Generate a signing key pair. This writes `rw.key` and `rw.pub` and prints the key fingerprint:
+
+```sh
+restorewitness keygen
+```
+
+```
+SHA256:kO0cZc1o0b7mZpN4p0c8kqK3qk0Yq8c6c3m7fG9u0Yw
+```
+
+Keep `rw.key` private. Publish the fingerprint somewhere your auditor can read it.
+
+Run a drill. The file below is `examples/postgres-drill.yaml`:
+
+```sh
+restorewitness drill -f examples/postgres-drill.yaml --key rw.key --out runs
+```
+
+The last line on stdout is the result:
+
+```
+PASS orders-postgres rto=1m42.318s backupAge=5h12m9s bundle=runs/orders-postgres-20261210T031502Z-a1b2c3
+```
+
+Verify the bundle and pin the key:
+
+```sh
+restorewitness verify runs/orders-postgres-20261210T031502Z-a1b2c3 \
+  --expect SHA256:kO0cZc1o0b7mZpN4p0c8kqK3qk0Yq8c6c3m7fG9u0Yw
+```
+
+```
+OK SHA256:kO0cZc1o0b7mZpN4p0c8kqK3qk0Yq8c6c3m7fG9u0Yw
+```
+
+Use `--dry-run` first to resolve the backup and print the plan without creating anything.
+
+### drill flags
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `-f`, `--file` | required | Drill file (YAML). |
+| `--key` | none | ed25519 signing key (PEM PKCS#8). If unset, an ephemeral key is generated and the bundle is self-asserted. |
+| `--out` | `runs` | Directory for evidence bundles. |
+| `--timeout` | `30m` | Hard limit from restore start. Raised to the RTO objective if lower. |
+| `--interval` | `5s` | Retry interval for failing checks. |
+| `--allow-partial` | off | Allow PASS when the Restore is `PartiallyFailed`. |
+| `--dry-run` | off | Resolve the backup and print the plan. Writes nothing. |
+| `--pushgateway` | none | Pushgateway base URL. |
+| `--kubeconfig`, `--context` | default | Which cluster to use. |
+
+## Drill file
+
+```yaml
+apiVersion: restorewitness.dev/v1alpha1
+kind: Drill
+metadata:
+  name: orders-postgres
+spec:
+  velero:
+    backup:
+      latestFrom:
+        includesNamespace: orders
+  namespaces: [orders]
+  objectives:
+    rto: 30m
+    rpo: 24h
+  checks:
+    - name: postgres-ready
+      podsReady: {namespace: orders, selector: "app=postgres"}
+  compliance: ["SOC2:A1.3"]
+```
+
+Unknown fields are rejected. A bad file exits with code 3.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `apiVersion` | required | Must be `restorewitness.dev/v1alpha1`. |
+| `kind` | required | Must be `Drill`. |
+| `metadata.name` | required | DNS-1123 name, at most 40 characters. |
+| `spec.velero.namespace` | `velero` | Namespace where Velero runs. |
+| `spec.velero.backup.name` | none | Restore this backup. Set this or `latestFrom`, not both. |
+| `spec.velero.backup.latestFrom.schedule` | none | Newest Completed backup of this schedule. |
+| `spec.velero.backup.latestFrom.includesNamespace` | none | Newest Completed backup that includes this namespace. Must be listed in `spec.namespaces`. Set exactly one of `schedule` and `includesNamespace`. |
+| `spec.namespaces` | required | Source namespaces to restore. Each becomes `<prefix><name>-<runID>`. |
+| `spec.sandbox.prefix` | `rw-` | Prefix for sandbox namespaces. Lowercase letters, digits and dashes, ending in `-`. |
+| `spec.sandbox.networkPolicy` | `deny-all` | `deny-all` creates a deny-all NetworkPolicy in each sandbox. `none` skips it. |
+| `spec.sandbox.keep` | `false` | Keep the sandbox and the Restore after the drill, for debugging. A warning is recorded. |
+| `spec.restore.excludedResources` | none | Extra resources to exclude, added to the default list (see the safety model). |
+| `spec.objectives.rto` | required | Recovery time objective, for example `30m`. Must be above zero. |
+| `spec.objectives.rpo` | required | Recovery point objective, for example `24h`. The age of the backup is compared with it. |
+| `spec.checks` | required | One or more checks. Names must be unique. |
+| `spec.compliance` | none | Free-text control tags copied into the report, for example `SOC2:A1.3`. |
+
+Every check namespace must be one of `spec.namespaces`. Use the source name. restorewitness runs the check in the matching sandbox.
+
+### podsReady
+
+Passes when at least `min` pods matching the label selector are Ready.
+
+```yaml
+- name: postgres-ready
+  podsReady: {namespace: orders, selector: "app=postgres", min: 1}
+```
+
+`min` defaults to 1.
+
+### resourceExists
+
+Passes when the named object exists in the sandbox.
+
+```yaml
+- name: config-present
+  resourceExists: {namespace: stateful-app, apiVersion: v1, kind: ConfigMap, name: app-config}
+```
+
+The ServiceAccount needs `get` on that kind. `deploy/rbac.yaml` allows ConfigMaps, PersistentVolumeClaims, Deployments and StatefulSets. Add others as needed.
+
+### exec
+
+Runs a command in a pod that matches the selector and checks the exit code and stdout.
+
+```yaml
+- name: orders-table-has-rows
+  exec:
+    namespace: orders
+    selector: "app=postgres"
+    container: postgres
+    command: ["psql", "-U", "postgres", "-tAc", "select count(*) from orders"]
+    expect: {exitCode: 0, stdoutRegex: "^[1-9][0-9]*\\s*$"}
+    redact: true
+```
+
+`container` is optional. `expect.exitCode` defaults to 0. `stdoutRegex` is optional. If set, stdout must match it (Go regular expression, unanchored, so add `^` and `$` to anchor it). With `redact: true` the report keeps only the SHA-256 of stdout and drops the stdout and stderr text. Use it when the output is sensitive.
+
+## Verdicts and exit codes
+
+| Verdict | Exit code | Meaning |
+|---|---|---|
+| PASS | 0 | Restore finished, every check passed, RTO and backup age are within the objectives. |
+| FAIL | 1 | The drill ran, but a check failed, the Restore did not finish, or an objective was missed. Reasons are printed to stderr as `reason:` lines and stored in the report. |
+| ERROR | 2 | The drill could not run to a verdict, for example no backup was found or the cluster was unreachable. |
+| (usage) | 3 | Bad flags or an invalid drill file. |
+
+A `PartiallyFailed` Restore is a FAIL unless you pass `--allow-partial`. A drill with no checks run, or with no measured RTO, never passes.
+
+`verify` uses its own codes: 0 when the bundle is valid, 1 when it does not match, 3 for usage errors.
+
+### RTO and RPO
+
+RTO is the time from the start of the Restore until the first moment all checks passed. The drill keeps measuring past the objective, so an overrun is recorded as the real number, not as a cutoff. The verdict is FAIL if RTO is above `objectives.rto`. `measured.rtoSeconds` is null only when the checks never all passed before the timeout.
+
+RPO is checked against backup age: the time from the backup's completion to the start of the drill. The verdict is FAIL if the backup is older than `objectives.rpo`.
+
+Checks retry every `--interval` until they pass or the timeout is reached. A check that fails for a deterministic reason, such as a wrong row count, is retried until `--timeout` runs out. In CI, set `--timeout` to the longest wait you accept. The default is 30 minutes. If `--timeout` is lower than the RTO objective, it is raised to the RTO.
+
+## Evidence bundle
+
+Each drill writes one directory, `<out>/<drill>-<UTC timestamp>-<runID>/`, with exactly these files:
+
+| File | Content |
+|---|---|
+| `report.json` | Full result, schema `restorewitness.dev/report/v1`: backup, restore, checks, measured RTO and backup age, verdict, reasons, warnings. |
+| `report.md` | The same result for people to read. |
+| `junit.xml` | One test case per check, for CI systems. |
+| `metrics.prom` | Prometheus text metrics for this run. |
+| `manifest.json` | SHA-256 of every other file, the public key and its fingerprint, and the signing time. Schema `restorewitness.dev/manifest/v1`. |
+| `manifest.sig` | ed25519 signature over `manifest.json`. |
+
+ERROR runs also write a bundle whenever the drill file is valid. Some fields may be empty. `--dry-run` writes nothing.
+
+### Verifying and pinning keys
+
+`restorewitness verify DIR` checks that every file matches its hash in the manifest, that no files were added or removed, and that the signature is valid for the key in the manifest.
+
+That alone proves the bundle is consistent, not who made it. Anyone can sign a bundle with their own key. To know who made it, pin the key with one of:
+
+- `--expect SHA256:...`: the fingerprint you recorded when you ran `keygen`.
+- `--pub rw.pub`: the public key file.
+
+Without pinning, `verify` prints `key is self-asserted; pin it with --expect` on stderr. Bundles from a drill run without `--key` are signed with a one-off key and are always self-asserted.
+
+The fingerprint is `SHA256:` followed by the unpadded base64 of the SHA-256 of the raw 32-byte public key.
+
+## Metrics
+
+`metrics.prom` is written into every bundle. All metrics are gauges with a `drill` label.
+
+| Metric | Labels | Meaning |
+|---|---|---|
+| `restorewitness_drill_success` | `drill` | 1 if the last drill passed, else 0. |
+| `restorewitness_drill_verdict` | `drill`, `verdict` | One series per verdict (PASS, FAIL, ERROR). The current one is 1. |
+| `restorewitness_rto_seconds` | `drill` | Measured recovery time. Absent if not measured. |
+| `restorewitness_backup_age_seconds` | `drill` | Age of the restored backup. Absent if unknown. |
+| `restorewitness_checks_failed` | `drill` | Number of checks that failed or errored. |
+| `restorewitness_last_run_timestamp_seconds` | `drill` | Unix time the drill finished. |
+
+With `--pushgateway http://pushgateway:9091`, the drill also PUTs these metrics to `/metrics/job/restorewitness/drill/<drill>`. A push failure is recorded as a warning and does not change the verdict. For a node_exporter textfile collector, copy `metrics.prom` into its directory instead.
+
+## Safety model
+
+A restore drill is a write operation on your cluster, so the tool is built to stay inside one fenced area.
+
+- **Label-gated sandboxes.** Sandbox namespaces are named `<prefix><source>-<runID>` and labelled `restorewitness.dev/sandbox=true`, `restorewitness.dev/run=<runID>` and `restorewitness.dev/drill=<name>`. Cleanup and sweep act only on namespaces that carry these labels.
+- **Safety gate.** Before anything is created, every sandbox name must start with the prefix, must differ from every source namespace, and must not already exist. Otherwise the drill stops with an ERROR.
+- **Source namespaces are not touched.** The Restore uses `namespaceMapping` into the sandboxes and `includeClusterResources: false`. The only object written outside a sandbox is one labelled Velero `Restore` in the Velero namespace.
+- **Excluded resources.** These are never restored into a sandbox, because they could widen network access or act outside the cluster: `networkpolicies.networking.k8s.io`, `ingresses.networking.k8s.io`, `ingresses.extensions`, `services`, `cronjobs.batch`, `jobs.batch`, `httproutes.gateway.networking.k8s.io`, `gateways.gateway.networking.k8s.io`, `certificates.cert-manager.io`, `issuers.cert-manager.io`, `orders.acme.cert-manager.io`, `challenges.acme.cert-manager.io`. Add more with `spec.restore.excludedResources`. Checks use `exec`, which needs no Service.
+- **Deny-all NetworkPolicy.** Each sandbox gets a `rw-deny-all` policy (ingress and egress) unless you set `networkPolicy: none`. It only works if your CNI enforces NetworkPolicy. The e2e test confirms egress is blocked on kind.
+- **Cleanup waits for the Restore.** On exit, including Ctrl-C and SIGTERM, the drill waits up to 3 minutes for a running Restore to finish before it deletes the sandboxes and the Restore. This avoids deleting namespaces while Velero is still writing into them. A second Ctrl-C does not abort cleanup.
+- **Sweep.** If the process is killed, run `restorewitness sweep`. It deletes labelled sandbox namespaces and labelled Restores older than `--older-than` (default 6h) in `--velero-namespace` (default `velero`). Use `--dry-run` to list them first. Namespaces that only match the `rw-` prefix but lack the labels are left alone. The CronJob runs sweep in an init container.
+- **Guard policies.** `deploy/guard-policy.yaml` has two ValidatingAdmissionPolicies bound to the restorewitness ServiceAccount. `restorewitness-sandbox-only` denies namespace create and delete unless the name starts with `rw-` and carries the sandbox label. `restorewitness-exec-sandbox-only` denies `pods/exec` outside `rw-` namespaces. They need Kubernetes 1.30 or later, where ValidatingAdmissionPolicy is GA. Both fail closed.
+- **Least-privilege RBAC.** `deploy/rbac.yaml` grants only what the drill uses: get and list on Backups; create, get, list and delete on Restores; get, list, create and delete on namespaces; create and get on NetworkPolicies; get and list on pods; create on `pods/exec`; and `get` on the kinds you check with `resourceExists`. Namespace and exec rights are cluster-wide, which is why the guard policies exist. Apply both.
+
+## Run in the cluster
+
+`deploy/` holds a kustomization with a namespace, RBAC, the guard policies and a CronJob that runs nightly at 03:00. The CronJob runs `sweep` in an init container, then `drill`.
+
+Before applying, create three things in the `restorewitness` namespace:
+
+| Object | Name | Content |
+|---|---|---|
+| ConfigMap | `restorewitness-drill` | Key `drill.yaml`, your drill file. |
+| Secret | `restorewitness-key` | Key `rw.key`, the private key. |
+| PersistentVolumeClaim | `restorewitness-evidence` | Where bundles are written. |
+
+```sh
+kubectl create namespace restorewitness
+kubectl -n restorewitness create configmap restorewitness-drill --from-file=drill.yaml=examples/postgres-drill.yaml
+kubectl -n restorewitness create secret generic restorewitness-key --from-file=rw.key=rw.key
+# create the PVC restorewitness-evidence, then:
+kubectl apply -k deploy/
+```
+
+A failed drill makes the Job fail, so your usual Job-failure alerting works. Add `--pushgateway` to the container args to get metrics too.
+
+## MCP server
+
+`restorewitness mcp --runs DIR` serves the run history over MCP on stdio. It is read-only. It exposes three tools:
+
+| Tool | Input | Returns |
+|---|---|---|
+| `list_runs` | none | Runs, newest first, with id, drill, verdict, start time, RTO and backup age. |
+| `get_run` | `id` | The full report of one run. |
+| `verify_run` | `id`, optional `expectFingerprint` | Whether the bundle verifies, the fingerprint, whether the key was pinned, and any problems. |
+
+The run id is the bundle directory name. Example client configuration:
+
+```json
+{
+  "mcpServers": {
+    "restorewitness": {
+      "command": "restorewitness",
+      "args": ["mcp", "--runs", "/var/lib/restorewitness/runs"]
+    }
+  }
+}
+```
+
+## Testing
+
+```sh
+make test   # unit tests
+make lint   # go vet and gofmt
+make e2e    # end-to-end test on kind
+```
+
+`make e2e` needs `kind`, `kubectl`, `helm`, `docker` and `jq`. It creates a kind cluster, installs Velero and an S3-compatible store (SeaweedFS), backs up a small app with a volume, and runs real drills. It asserts that:
+
+- a passing drill exits 0 and its bundle verifies against the key fingerprint;
+- a drill with a wrong expectation exits 1 and names the failing check;
+- a bundle with a changed file fails `verify` with exit 1;
+- sandbox namespaces and `rw-` Restores are gone after both drills, and the source namespace is unchanged (same UID and resourceVersion);
+- the restored pod cannot reach the network (deny-all is enforced);
+- the guard policy denies the ServiceAccount creating a namespace outside `rw-`, allows labelled `rw-` namespaces, and denies exec outside `rw-` namespaces;
+- `sweep` removes an orphaned labelled sandbox and leaves an unlabelled `rw-` namespace alone.
+
+Set `KEEP_CLUSTER=1` to keep the cluster, or `FRESH=1` to recreate it.
+
+`make dist VERSION=v0.1.0` builds the release tarballs and `SHA256SUMS` in `dist/`.
+
+## Limitations
+
+- Velero only. Other backup tools are not supported.
+- Three check types: `podsReady`, `resourceExists` and `exec`. There is no HTTP check. Use `exec` with a command that talks to the app from inside the pod.
+- Velero file-system backup skips `hostPath` and `local` volumes, which includes local-path provisioner volumes. Data on those volumes is not in the backup, so a restore drill cannot prove it.
+- Services are not restored, so checks cannot go through a Service. Use `exec`.
+- Checks that need network access will fail under deny-all. Set `networkPolicy: none` only if you accept that.
+- One Restore per drill, from one backup. Cluster-scoped resources are not restored.
+- The signature proves a bundle was not changed and which key signed it. It does not prove the drill ran honestly on a cluster you do not control. Pin the key and keep it where only the drill job can read it.
+- The evidence supports a compliance audit. It does not make you compliant.
+
+## License
+
+Apache-2.0. See `LICENSE`.

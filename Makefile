@@ -1,6 +1,6 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-.PHONY: build test lint e2e
+.PHONY: build test lint e2e dist
 
 build:
 	go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/restorewitness ./cmd/restorewitness
@@ -14,3 +14,16 @@ lint:
 
 e2e:
 	test/e2e/run.sh
+
+# make dist VERSION=v0.1.0 -> dist/restorewitness_<version>_<os>_<arch>.tar.gz and dist/SHA256SUMS
+dist:
+	rm -rf dist
+	mkdir -p dist
+	@set -e; for os in linux darwin; do for arch in amd64 arm64; do \
+		stage="dist/stage_$${os}_$${arch}"; mkdir -p "$$stage"; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o "$$stage/restorewitness" ./cmd/restorewitness; \
+		cp LICENSE README.md "$$stage/"; \
+		tar -C "$$stage" -czf "dist/restorewitness_$(VERSION)_$${os}_$${arch}.tar.gz" restorewitness LICENSE README.md; \
+		rm -rf "$$stage"; \
+	done; done
+	cd dist && (command -v sha256sum >/dev/null && sha256sum *.tar.gz || shasum -a 256 *.tar.gz) > SHA256SUMS

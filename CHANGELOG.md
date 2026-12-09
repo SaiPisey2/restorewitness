@@ -1,0 +1,23 @@
+# Changelog
+
+All notable changes to this project are documented here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - 2026-12-10
+
+First release.
+
+### Added
+- `restorewitness drill`: restores a Velero backup into labelled `rw-` sandbox namespaces, runs checks with retry, measures RTO and backup age, and returns a PASS, FAIL or ERROR verdict.
+- Backup selection by name, or the latest Completed backup of a schedule or of a namespace (`latestFrom`).
+- Three check types: `podsReady`, `resourceExists` and `exec`, with optional output redaction for `exec`.
+- Signed evidence bundle: `report.json`, `report.md`, `junit.xml`, `metrics.prom`, `manifest.json` and `manifest.sig`, signed with ed25519.
+- `restorewitness keygen` and `restorewitness verify` with key pinning by `--expect` fingerprint or `--pub` file.
+- Prometheus textfile metrics and optional push to a Pushgateway (`--pushgateway`).
+- Safety model: sandbox gate, deny-all NetworkPolicy, default excluded resource list, cleanup that waits for the Restore to finish, and `restorewitness sweep` for leftovers from crashed runs.
+- `restorewitness mcp`: read-only MCP server over a run history directory with `list_runs`, `get_run` and `verify_run`.
+- Deploy manifests in `deploy/`: namespace, least-privilege RBAC, ValidatingAdmissionPolicies that confine the ServiceAccount to `rw-` sandboxes, and a nightly CronJob.
+- Container image (distroless, non-root), `make dist` release packaging and a krew manifest template.
+- End-to-end test on kind with Velero and an S3-compatible store (`make e2e`).
+
+[0.1.0]: https://github.com/SaiPisey2/restorewitness/releases/tag/v0.1.0

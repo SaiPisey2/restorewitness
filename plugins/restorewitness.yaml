@@ -1,0 +1,47 @@
+# krew plugin manifest template for v0.1.0. Not submitted to krew-index.
+# Replace each sha256 TODO with the matching line from dist/SHA256SUMS after the release is published.
+apiVersion: krew.googlecontainertools.github.com/v1alpha2
+kind: Plugin
+metadata:
+  name: restorewitness
+spec:
+  version: v0.1.0
+  homepage: https://github.com/SaiPisey2/restorewitness
+  shortDescription: Run Velero restore drills and write signed evidence
+  description: |
+    Restores a Velero backup into a labelled sandbox namespace, runs checks against
+    the restored data, measures RTO and backup age, and writes a signed evidence bundle.
+    Sandbox namespaces are prefixed rw- and are removed after the drill.
+  platforms:
+    - selector:
+        matchLabels: {os: linux, arch: amd64}
+      uri: https://github.com/SaiPisey2/restorewitness/releases/download/v0.1.0/restorewitness_v0.1.0_linux_amd64.tar.gz
+      sha256: TODO
+      bin: restorewitness
+      files:
+        - {from: restorewitness, to: .}
+        - {from: LICENSE, to: .}
+    - selector:
+        matchLabels: {os: linux, arch: arm64}
+      uri: https://github.com/SaiPisey2/restorewitness/releases/download/v0.1.0/restorewitness_v0.1.0_linux_arm64.tar.gz
+      sha256: TODO
+      bin: restorewitness
+      files:
+        - {from: restorewitness, to: .}
+        - {from: LICENSE, to: .}
+    - selector:
+        matchLabels: {os: darwin, arch: amd64}
+      uri: https://github.com/SaiPisey2/restorewitness/releases/download/v0.1.0/restorewitness_v0.1.0_darwin_amd64.tar.gz
+      sha256: TODO
+      bin: restorewitness
+      files:
+        - {from: restorewitness, to: .}
+        - {from: LICENSE, to: .}
+    - selector:
+        matchLabels: {os: darwin, arch: arm64}
+      uri: https://github.com/SaiPisey2/restorewitness/releases/download/v0.1.0/restorewitness_v0.1.0_darwin_arm64.tar.gz
+      sha256: TODO
+      bin: restorewitness
+      files:
+        - {from: restorewitness, to: .}
+        - {from: LICENSE, to: .}
