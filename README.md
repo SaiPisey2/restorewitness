@@ -205,7 +205,7 @@ A `PartiallyFailed` Restore is a FAIL unless you pass `--allow-partial`. A drill
 
 ### RTO and RPO
 
-RTO is the time from the start of the Restore until the first moment all checks passed. The drill keeps measuring past the objective, so an overrun is recorded as the real number, not as a cutoff. The verdict is FAIL if RTO is above `objectives.rto`. `measured.rtoSeconds` is null only when the checks never all passed before the timeout.
+RTO is the time from Restore creation until the last check, run in order, passed. `measured.rtoSeconds` is null unless every check passed. The drill keeps measuring past the objective, so an overrun is recorded as the real number, not as a cutoff. The verdict is FAIL if RTO is above `objectives.rto`.
 
 RPO is checked against backup age: the time from the backup's completion to the start of the drill. The verdict is FAIL if the backup is older than `objectives.rpo`.
 

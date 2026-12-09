@@ -7,11 +7,23 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"runtime/debug"
 
 	"github.com/spf13/cobra"
 )
 
 var version = "dev"
+
+// resolveVersion falls back to the module version for go install builds without ldflags.
+func resolveVersion(v string, read func() (*debug.BuildInfo, bool)) string {
+	if v != "dev" {
+		return v
+	}
+	if bi, ok := read(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+		return bi.Main.Version
+	}
+	return v
+}
 
 // exitError carries a process exit code out of a command.
 type exitError struct {
@@ -68,5 +80,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
+	version = resolveVersion(version, debug.ReadBuildInfo)
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
