@@ -1,5 +1,4 @@
 # krew plugin manifest template for v0.1.0. Not submitted to krew-index.
-# Replace each sha256 TODO with the matching line from dist/SHA256SUMS after the release is published.
 apiVersion: krew.googlecontainertools.github.com/v1alpha2
 kind: Plugin
 metadata:
