@@ -1,0 +1,25 @@
+apiVersion: restorewitness.dev/v1alpha1
+kind: Drill
+metadata: {name: shop}
+spec:
+  velero: {backup: {name: __BACKUP__}}
+  namespaces: [shop]
+  objectives: {rto: 5m, rpo: 24h}
+  checks:
+  - name: db-ready
+    podsReady: {namespace: shop, selector: app=shop-db}
+  - name: config-present
+    resourceExists: {namespace: shop, apiVersion: v1, kind: ConfigMap, name: shop-config}
+  - name: rows-match
+    exec:
+      namespace: shop
+      selector: app=shop-db
+      command: ["sh","-c","wc -l < /data/rows.txt"]
+      expect: {exitCode: 0, stdoutRegex: '^\s*1000\s*$'}
+  - name: egress-blocked
+    exec:
+      namespace: shop
+      selector: app=shop-db
+      command: ["sh","-c","wget -T 3 -q -O- http://s3.s3.svc:8333/ >/dev/null 2>&1; echo $?"]
+      expect: {exitCode: 0, stdoutRegex: '^[1-9][0-9]*\s*$'}
+  compliance: ["SOC2:A1.3","ISO27001:A.8.13"]

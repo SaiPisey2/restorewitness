@@ -1,0 +1,230 @@
+#!/usr/bin/env bash
+# End-to-end test: restorewitness against kind + Velero + an S3-compatible store.
+#
+# Deviations from the original plan (all deliberate):
+#  - SeaweedFS replaces MinIO (MinIO images are not pullable in the dev environment).
+#  - The fixture lives on an emptyDir seeded by `kubectl exec` after the pod starts.
+#    local-path PVs are hostPath/local volumes that Velero file-system backup skips,
+#    so data that survives the restore proves the backup+restore round trip.
+#  - The shop workload is a Deployment, not a StatefulSet, for the same reason.
+#  - sweep uses --older-than 1s: the CLI rejects 0s (exit 3), so the test sleeps 2s first.
+#  - The egress-blocked check is kept: the restore sandbox NetworkPolicy is enforced in kind.
+#
+# Env: KIND_CLUSTER (default rw-e2e), FRESH=1 recreate the cluster, KEEP_CLUSTER=1 never delete it.
+set -euo pipefail
+
+KIND_CLUSTER="${KIND_CLUSTER:-rw-e2e}"
+CTX="kind-${KIND_CLUSTER}"
+VELERO_CHART_VERSION="12.2.5"   # Velero 1.18.2; plugin image is pinned in velero-values.yaml
+BUSYBOX_IMAGE="busybox:1.37"
+S3_IMAGE="chrislusf/seaweedfs:latest"
+SA="system:serviceaccount:restorewitness:restorewitness"
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+E2E="$ROOT/test/e2e"
+BIN="$ROOT/bin/restorewitness"
+WORK="$(mktemp -d)"
+CREATED=0
+FAILS=0
+TOTAL=0
+
+k() { kubectl --context "$CTX" "$@"; }
+
+pass() { TOTAL=$((TOTAL + 1)); echo "PASS: $1"; }
+fail() { TOTAL=$((TOTAL + 1)); FAILS=$((FAILS + 1)); echo "FAIL: $1"; }
+check() { # check DESC CMD... : passes when the command succeeds
+  local d="$1"; shift
+  if "$@" >/dev/null 2>&1; then pass "$d"; else fail "$d"; fi
+}
+expect_eq() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1 (got '$2', want '$3')"; fi; }
+
+cleanup() {
+  local rc=$?
+  if [ "$CREATED" = 1 ] && [ "${KEEP_CLUSTER:-0}" != 1 ]; then
+    kind delete cluster --name "$KIND_CLUSTER" >/dev/null 2>&1 || true
+  fi
+  rm -rf "$WORK"
+  exit $rc
+}
+trap cleanup EXIT
+
+for t in kind kubectl helm docker jq; do
+  command -v "$t" >/dev/null || { echo "missing tool: $t" >&2; exit 2; }
+done
+
+echo "== build"
+(cd "$ROOT" && make build >/dev/null)
+
+echo "== cluster"
+if [ "${FRESH:-0}" = 1 ]; then kind delete cluster --name "$KIND_CLUSTER" >/dev/null 2>&1 || true; fi
+if ! kind get clusters 2>/dev/null | grep -qx "$KIND_CLUSTER"; then
+  kind create cluster --name "$KIND_CLUSTER" --wait 120s
+  CREATED=1
+  for img in "$BUSYBOX_IMAGE" "$S3_IMAGE"; do
+    docker image inspect "$img" >/dev/null 2>&1 || docker pull "$img"
+    kind load docker-image "$img" --name "$KIND_CLUSTER"
+  done
+fi
+
+echo "== s3"
+k apply -f "$E2E/manifests/s3.yaml" >/dev/null
+k -n s3 rollout status deploy/s3 --timeout=180s
+sleep 5
+for i in 1 2 3 4 5 6; do
+  k -n s3 exec deploy/s3 -- sh -c 'echo "s3.bucket.create -name velero" | weed shell -master=localhost:9333' >/dev/null 2>&1 || true
+  if k -n s3 exec deploy/s3 -- sh -c 'echo "s3.bucket.list" | weed shell -master=localhost:9333' 2>&1 | grep -q velero; then break; fi
+  sleep 5
+done
+
+echo "== velero"
+helm repo add vmware-tanzu https://vmware-tanzu.github.io/helm-charts >/dev/null 2>&1 || true
+helm repo update vmware-tanzu >/dev/null
+helm --kube-context "$CTX" upgrade --install velero vmware-tanzu/velero --version "$VELERO_CHART_VERSION" \
+  -n velero --create-namespace -f "$E2E/velero-values.yaml" --wait --timeout 5m >/dev/null
+for i in $(seq 1 60); do
+  [ "$(k -n velero get backupstoragelocation default -o jsonpath='{.status.phase}' 2>/dev/null)" = Available ] && break
+  sleep 3
+done
+expect_eq "velero backup location available" "$(k -n velero get backupstoragelocation default -o jsonpath='{.status.phase}')" Available
+
+echo "== app + backup"
+k apply -f "$E2E/manifests/app.yaml" >/dev/null
+for i in $(seq 1 60); do
+  [ "$(k -n shop get pod -l app=shop-db -o jsonpath='{.items[0].status.phase}' 2>/dev/null)" = Running ] && break
+  sleep 2
+done
+k -n shop exec deploy/shop-db -- sh -c 'seq 1 1000 > /data/rows.txt'
+k -n shop wait --for=condition=Ready pod -l app=shop-db --timeout=120s >/dev/null
+BACKUP="shop-$(date +%s)"
+sed "s/__BACKUP__/$BACKUP/" "$E2E/manifests/backup.yaml" | k apply -f - >/dev/null
+phase=""
+for i in $(seq 1 120); do
+  phase="$(k -n velero get backup "$BACKUP" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+  case "$phase" in Completed|Failed|PartiallyFailed|FailedValidation) break ;; esac
+  sleep 3
+done
+expect_eq "backup $BACKUP completed" "$phase" Completed
+[ "$phase" = Completed ] || { echo "cannot continue without a backup"; exit 1; }
+pvb="$(k -n velero get podvolumebackups -l "velero.io/backup-name=$BACKUP" -o jsonpath='{.items[*].status.phase}')"
+expect_eq "backup has a completed pod volume backup" "$pvb" Completed
+
+for d in pass fail; do sed "s/__BACKUP__/$BACKUP/" "$E2E/drills/$d.yaml" > "$WORK/$d.yaml"; done
+
+echo "== keys"
+FP="$("$BIN" keygen --out "$WORK/rw" | grep -o 'SHA256:[A-Za-z0-9+/]*' | head -1)"
+[ -n "$FP" ] || { echo "no fingerprint from keygen"; exit 1; }
+
+UID_BEFORE="$(k get ns shop -o jsonpath='{.metadata.uid}')"
+RV_BEFORE="$(k -n shop get deploy shop-db -o jsonpath='{.metadata.resourceVersion}')"
+
+wait_no_sandboxes() {
+  for i in $(seq 1 60); do
+    [ -z "$(k get ns -l restorewitness.dev/sandbox -o name)" ] && return 0
+    sleep 3
+  done
+  return 1
+}
+no_rw_restores() { [ -z "$(k -n velero get restores -o name | grep '/rw-' || true)" ]; }
+
+run_drill() { # run_drill NAME OUTDIR [TIMEOUT] -> sets RC, LINE
+  set +e
+  "$BIN" drill -f "$WORK/$1.yaml" --context "$CTX" --key "$WORK/rw.key" --out "$2" --interval 2s ${3:+--timeout "$3"} >"$WORK/$1.out" 2>"$WORK/$1.stderr"
+  RC=$?
+  set -e
+  LINE="$(tail -1 "$WORK/$1.out")"
+  echo "   $LINE"
+}
+bundle_of() { echo "$1" | sed -n 's/.*bundle=\([^ ]*\).*/\1/p'; }
+
+echo "== pass drill"
+run_drill pass "$WORK/runs"
+expect_eq "(a) pass drill exits 0" "$RC" 0
+PASS_BUNDLE="$(bundle_of "$LINE")"
+check "(a) pass drill prints a bundle directory" test -f "$PASS_BUNDLE/report.json"
+check "(a) verify --expect fingerprint succeeds" "$BIN" verify "$PASS_BUNDLE" --expect "$FP"
+expect_eq "(a) report verdict PASS" "$(jq -r .verdict "$PASS_BUNDLE/report.json")" PASS
+for c in db-ready config-present rows-match egress-blocked; do
+  expect_eq "(e) check $c passed" "$(jq -r --arg c "$c" '.checks[] | select(.name==$c) | .status' "$PASS_BUNDLE/report.json")" pass
+done
+check "(d) sandbox namespaces gone after pass drill" wait_no_sandboxes
+check "(d) no rw- restores left after pass drill" no_rw_restores
+
+echo "== fail drill"
+run_drill fail "$WORK/runs" 1m
+expect_eq "(b) fail drill exits 1" "$RC" 1
+FAIL_BUNDLE="$(bundle_of "$LINE")"
+expect_eq "(b) report verdict FAIL" "$(jq -r .verdict "$FAIL_BUNDLE/report.json")" FAIL
+expect_eq "(b) rows-match is the failing check" "$(jq -r '.checks[] | select(.status=="fail") | .name' "$FAIL_BUNDLE/report.json")" rows-match
+check "(d) sandbox namespaces gone after fail drill" wait_no_sandboxes
+check "(d) no rw- restores left after fail drill" no_rw_restores
+
+echo "== tamper"
+cp -R "$PASS_BUNDLE" "$WORK/tampered"
+printf ' ' >> "$WORK/tampered/report.json"
+set +e; "$BIN" verify "$WORK/tampered" --expect "$FP" >/dev/null 2>&1; trc=$?; set -e
+expect_eq "(c) verify of a tampered report exits 1" "$trc" 1
+
+echo "== source namespace untouched"
+expect_eq "(d) shop namespace UID unchanged" "$(k get ns shop -o jsonpath='{.metadata.uid}')" "$UID_BEFORE"
+expect_eq "(d) shop-db resourceVersion unchanged" "$(k -n shop get deploy shop-db -o jsonpath='{.metadata.resourceVersion}')" "$RV_BEFORE"
+
+echo "== guard policy"
+k apply -f "$ROOT/deploy/namespace.yaml" -f "$ROOT/deploy/rbac.yaml" -f "$ROOT/deploy/guard-policy.yaml" >/dev/null
+denied=0
+for i in $(seq 1 15); do
+  if ! k --as="$SA" create namespace prod-x >/dev/null 2>"$WORK/deny.err"; then denied=1; break; fi
+  k delete ns prod-x --wait=false >/dev/null 2>&1 || true
+  sleep 2
+done
+expect_eq "(f) SA creating namespace prod-x is denied" "$denied" 1
+check "(f) denial comes from the guard policy" grep -q restorewitness-sandbox-only "$WORK/deny.err"
+if cat <<YAML | k --as="$SA" apply -f - >/dev/null 2>&1
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: rw-x
+  labels: {restorewitness.dev/sandbox: "true"}
+YAML
+then pass "(f) SA creating labelled rw-x is allowed"; else fail "(f) SA creating labelled rw-x is allowed"; fi
+check "(f) SA deleting rw-x is allowed" k --as="$SA" delete namespace rw-x --wait=false
+k delete ns prod-x --ignore-not-found --wait=false >/dev/null 2>&1 || true
+
+echo "== exec guard"
+set +e
+k --as="$SA" -n shop exec deploy/shop-db -- true >"$WORK/exec.out" 2>&1; erc=$?
+set -e
+if [ "$erc" != 0 ] && grep -q restorewitness-exec-sandbox-only "$WORK/exec.out"; then
+  pass "(h) SA exec into shop is denied by the exec policy"
+else
+  fail "(h) SA exec into shop is denied by the exec policy ($(head -c 200 "$WORK/exec.out"))"
+fi
+k create namespace rw-exec-test >/dev/null
+k label namespace rw-exec-test restorewitness.dev/sandbox=true >/dev/null
+k -n rw-exec-test run probe --image="$BUSYBOX_IMAGE" --image-pull-policy=IfNotPresent --restart=Never -- sleep 600 >/dev/null
+k -n rw-exec-test wait --for=condition=Ready pod/probe --timeout=90s >/dev/null
+check "(h) SA exec into a rw- namespace pod is allowed" k --as="$SA" -n rw-exec-test exec probe -- true
+k delete ns rw-exec-test --wait=false >/dev/null 2>&1 || true
+
+echo "== sweep"
+cat <<YAML | k apply -f - >/dev/null
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: rw-orphan-abc123
+  labels: {restorewitness.dev/sandbox: "true", restorewitness.dev/run: abc123}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: rw-keepme
+YAML
+sleep 2
+"$BIN" sweep --context "$CTX" --older-than 1s >"$WORK/sweep.out" 2>&1 || true
+for i in $(seq 1 40); do k get ns rw-orphan-abc123 >/dev/null 2>&1 || break; sleep 3; done
+check "(g) sweep deleted the orphan sandbox" bash -c "! kubectl --context $CTX get ns rw-orphan-abc123"
+check "(g) sweep left the unlabelled rw- namespace alone" k get ns rw-keepme
+k delete ns rw-keepme --wait=false >/dev/null 2>&1 || true
+
+echo
+echo "$((TOTAL - FAILS))/$TOTAL assertions passed"
+[ "$FAILS" = 0 ]

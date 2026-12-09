@@ -1,0 +1,40 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: s3}
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: s3-config, namespace: s3}
+stringData:
+  s3.json: |
+    {"identities":[{"name":"velero","credentials":[{"accessKey":"velero","secretKey":"velero123"}],"actions":["Admin","Read","Write","List","Tagging"]}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: s3, namespace: s3}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: s3}}
+  template:
+    metadata: {labels: {app: s3}}
+    spec:
+      containers:
+      - name: weed
+        image: chrislusf/seaweedfs:latest
+        imagePullPolicy: IfNotPresent
+        args: ["server","-dir=/data","-s3","-s3.port=8333","-s3.config=/etc/s3/s3.json","-volume.max=0","-master.volumeSizeLimitMB=64"]
+        ports: [{containerPort: 8333}]
+        readinessProbe: {tcpSocket: {port: 8333}, initialDelaySeconds: 5}
+        volumeMounts:
+        - {name: data, mountPath: /data}
+        - {name: cfg, mountPath: /etc/s3}
+      volumes:
+      - {name: data, emptyDir: {}}
+      - {name: cfg, secret: {secretName: s3-config}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: s3, namespace: s3}
+spec:
+  selector: {app: s3}
+  ports: [{port: 8333, targetPort: 8333}]
