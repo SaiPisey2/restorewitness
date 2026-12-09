@@ -8,6 +8,7 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
+// Required apiVersion and kind values, and field defaults.
 const (
 	APIVersion = "restorewitness.dev/v1alpha1"
 	Kind       = "Drill"
@@ -18,6 +19,7 @@ const (
 	DefaultPodsReadyMin    = 1
 )
 
+// Drill is a restore drill definition.
 type Drill struct {
 	APIVersion string `json:"apiVersion"`
 	Kind       string `json:"kind"`
@@ -25,10 +27,12 @@ type Drill struct {
 	Spec       Spec   `json:"spec"`
 }
 
+// Meta holds drill metadata.
 type Meta struct {
 	Name string `json:"name"`
 }
 
+// Spec is the drill body.
 type Spec struct {
 	Velero     VeleroSpec  `json:"velero"`
 	Namespaces []string    `json:"namespaces"`
@@ -39,36 +43,43 @@ type Spec struct {
 	Compliance []string    `json:"compliance,omitempty"`
 }
 
+// VeleroSpec selects the Velero namespace and backup.
 type VeleroSpec struct {
 	Namespace string    `json:"namespace"`
 	Backup    BackupRef `json:"backup"`
 }
 
+// BackupRef names a backup or selects the latest one.
 type BackupRef struct {
 	Name       string      `json:"name,omitempty"`
 	LatestFrom *LatestFrom `json:"latestFrom,omitempty"`
 }
 
+// LatestFrom selects the newest Completed backup by schedule or namespace.
 type LatestFrom struct {
 	Schedule          string `json:"schedule,omitempty"`
 	IncludesNamespace string `json:"includesNamespace,omitempty"`
 }
 
+// SandboxSpec configures sandbox namespaces.
 type SandboxSpec struct {
 	Prefix        string `json:"prefix"`
 	NetworkPolicy string `json:"networkPolicy"`
 	Keep          bool   `json:"keep"`
 }
 
+// RestoreSpec tunes the Velero Restore.
 type RestoreSpec struct {
 	ExcludedResources []string `json:"excludedResources,omitempty"`
 }
 
+// Objectives are the RTO and RPO targets.
 type Objectives struct {
 	RTO Duration `json:"rto"`
 	RPO Duration `json:"rpo"`
 }
 
+// Check is one verification; exactly one type field is set.
 type Check struct {
 	Name           string          `json:"name"`
 	PodsReady      *PodsReady      `json:"podsReady,omitempty"`
@@ -76,12 +87,14 @@ type Check struct {
 	Exec           *Exec           `json:"exec,omitempty"`
 }
 
+// PodsReady asserts enough Ready pods match a selector.
 type PodsReady struct {
 	Namespace string `json:"namespace"`
 	Selector  string `json:"selector"`
 	Min       int    `json:"min"`
 }
 
+// ResourceExists asserts a named object exists.
 type ResourceExists struct {
 	Namespace  string `json:"namespace"`
 	APIVersion string `json:"apiVersion"`
@@ -89,6 +102,7 @@ type ResourceExists struct {
 	Name       string `json:"name"`
 }
 
+// Exec runs a command in a matching pod and checks its output.
 type Exec struct {
 	Namespace string     `json:"namespace"`
 	Selector  string     `json:"selector"`
@@ -98,6 +112,7 @@ type Exec struct {
 	Redact    bool       `json:"redact"`
 }
 
+// ExecExpect is the expected exec result.
 type ExecExpect struct {
 	ExitCode    int    `json:"exitCode"`
 	StdoutRegex string `json:"stdoutRegex,omitempty"`

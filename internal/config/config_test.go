@@ -3,6 +3,8 @@ package config
 import (
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -118,7 +120,6 @@ func TestDurationRoundTrip(t *testing.T) {
 	}
 }
 
-// mutate parses validYAML-equivalent defaults then applies fn, then validates.
 func baseDrill() *Drill {
 	d, err := Parse([]byte(validYAML))
 	if err != nil {
@@ -225,6 +226,30 @@ func TestParseReturnsValidationError(t *testing.T) {
 	var ve *ValidationError
 	if !errors.As(err, &ve) || ve.Field != "kind" {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLoadOK(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "drill.yaml")
+	if err := os.WriteFile(path, []byte(validYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Metadata.Name != "orders-db" {
+		t.Errorf("name = %q", d.Metadata.Name)
+	}
+}
+
+func TestCheckTypeAmbiguous(t *testing.T) {
+	if got := (Check{}).Type(); got != "" {
+		t.Errorf("zero types: %q", got)
+	}
+	c := Check{PodsReady: &PodsReady{}, Exec: &Exec{}}
+	if got := c.Type(); got != "" {
+		t.Errorf("multiple types: %q", got)
 	}
 }
 

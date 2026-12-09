@@ -37,19 +37,24 @@ func newRootCmd() *cobra.Command {
 	return root
 }
 
-func run() int {
-	if err := newRootCmd().Execute(); err != nil {
-		var ee *exitError
-		if errors.As(err, &ee) {
-			if ee.msg != "" {
-				fmt.Fprintln(os.Stderr, "error:", ee.msg)
-			}
-			return ee.code
-		}
-		fmt.Fprintln(os.Stderr, "error:", err)
-		return 3
+// exitCode maps a command error to a process exit code (3 for non-exitError).
+func exitCode(err error) int {
+	if err == nil {
+		return 0
 	}
-	return 0
+	var ee *exitError
+	if errors.As(err, &ee) {
+		return ee.code
+	}
+	return 3
+}
+
+func run() int {
+	err := newRootCmd().Execute()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+	}
+	return exitCode(err)
 }
 
 func main() { os.Exit(run()) }
