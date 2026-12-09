@@ -25,13 +25,19 @@ rules:
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list"]
+  # pods/exec is cluster-wide here; blast radius is limited by the restorewitness-exec-sandbox-only
+  # policy in guard-policy.yaml, which denies exec outside rw- namespaces.
   - apiGroups: [""]
     resources: ["pods/exec"]
     verbs: ["create"]
   # Add the kinds you check with resourceExists here (get only).
   - apiGroups: [""]
-    resources: ["configmaps", "secrets", "persistentvolumeclaims"]
+    resources: ["configmaps", "persistentvolumeclaims"]
     verbs: ["get"]
+  # Uncomment if a drill checks Secrets with resourceExists:
+  # - apiGroups: [""]
+  #   resources: ["secrets"]
+  #   verbs: ["get"]
   - apiGroups: ["apps"]
     resources: ["deployments", "statefulsets"]
     verbs: ["get"]

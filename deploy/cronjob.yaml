@@ -8,9 +8,13 @@ metadata:
 spec:
   schedule: "0 3 * * *"
   concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
       backoffLimit: 0
+      activeDeadlineSeconds: 3600
+      ttlSecondsAfterFinished: 86400
       template:
         spec:
           serviceAccountName: restorewitness
@@ -26,6 +30,10 @@ spec:
             - name: sweep
               image: ghcr.io/saipisey2/restorewitness:v0.1.0
               args: ["sweep", "--older-than", "6h"]
+              imagePullPolicy: IfNotPresent
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {memory: 256Mi}
               securityContext: &sc
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -35,11 +43,16 @@ spec:
             - name: drill
               image: ghcr.io/saipisey2/restorewitness:v0.1.0
               args: ["drill", "-f", "/config/drill.yaml", "--key", "/keys/rw.key", "--out", "/evidence"]
+              imagePullPolicy: IfNotPresent
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {memory: 256Mi}
               securityContext: *sc
               volumeMounts:
                 - {name: config, mountPath: /config, readOnly: true}
                 - {name: key, mountPath: /keys, readOnly: true}
                 - {name: evidence, mountPath: /evidence}
+                - {name: tmp, mountPath: /tmp}
           volumes:
             - name: config
               configMap:
@@ -47,6 +60,8 @@ spec:
             - name: key
               secret:
                 secretName: restorewitness-key
+            - name: tmp
+              emptyDir: {}
             - name: evidence
               persistentVolumeClaim:
                 claimName: restorewitness-evidence

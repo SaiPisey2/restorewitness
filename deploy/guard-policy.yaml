@@ -32,3 +32,30 @@ metadata:
 spec:
   policyName: restorewitness-sandbox-only
   validationActions: ["Deny"]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: restorewitness-exec-sandbox-only
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CONNECT"]
+        resources: ["pods/exec"]
+  matchConditions:
+    - name: restorewitness-only
+      expression: "request.userInfo.username == 'system:serviceaccount:restorewitness:restorewitness'"
+  validations:
+    - expression: "request.namespace.startsWith('rw-')"
+      message: "restorewitness may only exec into rw- sandbox namespaces"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: restorewitness-exec-sandbox-only
+spec:
+  policyName: restorewitness-exec-sandbox-only
+  validationActions: ["Deny"]
