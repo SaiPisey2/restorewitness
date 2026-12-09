@@ -1,0 +1,161 @@
+// Package config defines and validates the restorewitness drill file.
+package config
+
+import (
+	"fmt"
+	"os"
+
+	"sigs.k8s.io/yaml"
+)
+
+const (
+	APIVersion = "restorewitness.dev/v1alpha1"
+	Kind       = "Drill"
+
+	DefaultVeleroNamespace = "velero"
+	DefaultPrefix          = "rw-"
+	DefaultNetworkPolicy   = "deny-all"
+	DefaultPodsReadyMin    = 1
+)
+
+type Drill struct {
+	APIVersion string `json:"apiVersion"`
+	Kind       string `json:"kind"`
+	Metadata   Meta   `json:"metadata"`
+	Spec       Spec   `json:"spec"`
+}
+
+type Meta struct {
+	Name string `json:"name"`
+}
+
+type Spec struct {
+	Velero     VeleroSpec  `json:"velero"`
+	Namespaces []string    `json:"namespaces"`
+	Sandbox    SandboxSpec `json:"sandbox"`
+	Restore    RestoreSpec `json:"restore"`
+	Objectives Objectives  `json:"objectives"`
+	Checks     []Check     `json:"checks"`
+	Compliance []string    `json:"compliance,omitempty"`
+}
+
+type VeleroSpec struct {
+	Namespace string    `json:"namespace"`
+	Backup    BackupRef `json:"backup"`
+}
+
+type BackupRef struct {
+	Name       string      `json:"name,omitempty"`
+	LatestFrom *LatestFrom `json:"latestFrom,omitempty"`
+}
+
+type LatestFrom struct {
+	Schedule          string `json:"schedule,omitempty"`
+	IncludesNamespace string `json:"includesNamespace,omitempty"`
+}
+
+type SandboxSpec struct {
+	Prefix        string `json:"prefix"`
+	NetworkPolicy string `json:"networkPolicy"`
+	Keep          bool   `json:"keep"`
+}
+
+type RestoreSpec struct {
+	ExcludedResources []string `json:"excludedResources,omitempty"`
+}
+
+type Objectives struct {
+	RTO Duration `json:"rto"`
+	RPO Duration `json:"rpo"`
+}
+
+type Check struct {
+	Name           string          `json:"name"`
+	PodsReady      *PodsReady      `json:"podsReady,omitempty"`
+	ResourceExists *ResourceExists `json:"resourceExists,omitempty"`
+	Exec           *Exec           `json:"exec,omitempty"`
+}
+
+type PodsReady struct {
+	Namespace string `json:"namespace"`
+	Selector  string `json:"selector"`
+	Min       int    `json:"min"`
+}
+
+type ResourceExists struct {
+	Namespace  string `json:"namespace"`
+	APIVersion string `json:"apiVersion"`
+	Kind       string `json:"kind"`
+	Name       string `json:"name"`
+}
+
+type Exec struct {
+	Namespace string     `json:"namespace"`
+	Selector  string     `json:"selector"`
+	Container string     `json:"container,omitempty"`
+	Command   []string   `json:"command"`
+	Expect    ExecExpect `json:"expect"`
+	Redact    bool       `json:"redact"`
+}
+
+type ExecExpect struct {
+	ExitCode    int    `json:"exitCode"`
+	StdoutRegex string `json:"stdoutRegex,omitempty"`
+}
+
+// Type returns podsReady, resourceExists, exec, or "" when no (or more than one) type is set.
+func (c Check) Type() string {
+	var t []string
+	if c.PodsReady != nil {
+		t = append(t, "podsReady")
+	}
+	if c.ResourceExists != nil {
+		t = append(t, "resourceExists")
+	}
+	if c.Exec != nil {
+		t = append(t, "exec")
+	}
+	if len(t) != 1 {
+		return ""
+	}
+	return t[0]
+}
+
+// Parse decodes a drill file strictly (unknown fields rejected), applies defaults and validates.
+func Parse(data []byte) (*Drill, error) {
+	var d Drill
+	if err := yaml.UnmarshalStrict(data, &d); err != nil {
+		return nil, fmt.Errorf("parse drill: %w", err)
+	}
+	applyDefaults(&d)
+	if err := Validate(&d); err != nil {
+		return nil, err
+	}
+	return &d, nil
+}
+
+// Load reads and parses the drill file at path.
+func Load(path string) (*Drill, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read drill: %w", err)
+	}
+	return Parse(data)
+}
+
+func applyDefaults(d *Drill) {
+	if d.Spec.Velero.Namespace == "" {
+		d.Spec.Velero.Namespace = DefaultVeleroNamespace
+	}
+	if d.Spec.Sandbox.Prefix == "" {
+		d.Spec.Sandbox.Prefix = DefaultPrefix
+	}
+	if d.Spec.Sandbox.NetworkPolicy == "" {
+		d.Spec.Sandbox.NetworkPolicy = DefaultNetworkPolicy
+	}
+	for i := range d.Spec.Checks {
+		if p := d.Spec.Checks[i].PodsReady; p != nil && p.Min == 0 {
+			p.Min = DefaultPodsReadyMin
+		}
+	}
+}
