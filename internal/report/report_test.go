@@ -1,6 +1,7 @@
 package report
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/json"
 	"encoding/xml"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/SaiPisey2/restorewitness/internal/evidence"
+	"github.com/SaiPisey2/restorewitness/internal/metrics"
 )
 
 func f64(v float64) *float64 { return &v }
@@ -160,5 +162,26 @@ func TestWriteBundleVerifies(t *testing.T) {
 	}
 	if _, err := WriteBundle(out, sample(), priv, now); err == nil {
 		t.Error("second write to same dir should fail")
+	}
+}
+
+func TestMetricsInputMatchesBundle(t *testing.T) {
+	priv, err := evidence.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := sample()
+	in := MetricsInput(r)
+	if in.Drill != "pg" || in.Verdict != "FAIL" || in.ChecksFailed != 1 || !in.Finished.Equal(r.FinishedAt) ||
+		in.RTOSeconds != r.Measured.RTOSeconds || in.BackupAgeSeconds != r.Measured.BackupAgeSeconds {
+		t.Fatalf("input %+v", in)
+	}
+	dir, err := WriteBundle(t.TempDir(), r, priv, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	prom, _ := os.ReadFile(filepath.Join(dir, "metrics.prom"))
+	if !bytes.Equal(prom, metrics.Render(in)) {
+		t.Fatal("metrics.prom differs from metrics.Render(MetricsInput(r))")
 	}
 }

@@ -36,20 +36,7 @@ func WriteBundle(outDir string, r *Report, priv ed25519.PrivateKey, now time.Tim
 	if err != nil {
 		return "", err
 	}
-	failed := 0
-	for _, c := range rep.Checks {
-		if c.Status == "fail" || c.Status == "error" {
-			failed++
-		}
-	}
-	prom := metrics.Render(metrics.Input{
-		Drill:            rep.Drill,
-		Verdict:          string(rep.Verdict),
-		RTOSeconds:       rep.Measured.RTOSeconds,
-		BackupAgeSeconds: rep.Measured.BackupAgeSeconds,
-		ChecksFailed:     failed,
-		Finished:         rep.FinishedAt,
-	})
+	prom := metrics.Render(MetricsInput(&rep))
 	files := map[string][]byte{
 		"report.json":  append(js, '\n'),
 		"report.md":    RenderMarkdown(&rep),
@@ -65,4 +52,22 @@ func WriteBundle(outDir string, r *Report, priv ed25519.PrivateKey, now time.Tim
 		return "", err
 	}
 	return dir, nil
+}
+
+// MetricsInput derives the metrics for a report; used for metrics.prom and Pushgateway alike.
+func MetricsInput(r *Report) metrics.Input {
+	failed := 0
+	for _, c := range r.Checks {
+		if c.Status == "fail" || c.Status == "error" {
+			failed++
+		}
+	}
+	return metrics.Input{
+		Drill:            r.Drill,
+		Verdict:          string(r.Verdict),
+		RTOSeconds:       r.Measured.RTOSeconds,
+		BackupAgeSeconds: r.Measured.BackupAgeSeconds,
+		ChecksFailed:     failed,
+		Finished:         r.FinishedAt,
+	}
 }

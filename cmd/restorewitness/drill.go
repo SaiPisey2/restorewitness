@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -50,7 +51,13 @@ func newDrillCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "drill -f DRILL.yaml",
 		Short: "Restore a Velero backup into a sandbox, check it, and write signed evidence",
-		Args:  cobra.NoArgs,
+		Long: `Restore a Velero backup into sandbox namespaces, run the drill's checks, measure RTO and
+backup age, and write a signed evidence bundle.
+
+Ctrl-C (SIGINT/SIGTERM) stops the drill and records an ERROR, but cleanup still runs: it waits
+up to 3m for a running Restore to finish, then deletes the sandbox namespaces and the Restore.
+A second Ctrl-C does not abort cleanup; leftovers from a killed process are removed by "sweep".`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if file == "" {
 				return &exitError{code: 3, msg: "-f/--file is required"}
@@ -90,6 +97,7 @@ func newDrillCmd() *cobra.Command {
 				Out: out, Key: key, Ephemeral: ephemeral, Timeout: timeout, Interval: interval,
 				AllowPartial: allowPartial, DryRun: dryRun, Pushgateway: pushgateway,
 				Version: version, Stdout: cmd.OutOrStdout(),
+				Logger: slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), nil)),
 			})
 			if r == nil {
 				var ve *config.ValidationError

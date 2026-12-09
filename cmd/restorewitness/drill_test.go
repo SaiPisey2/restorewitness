@@ -279,3 +279,10 @@ func TestSweepCmd(t *testing.T) {
 		t.Fatalf("zero older-than exit %d", code)
 	}
 }
+
+func TestDrillHelpDocumentsInterrupt(t *testing.T) {
+	_, stdout, _ := runMain("drill", "--help")
+	if !strings.Contains(stdout, "A second Ctrl-C does not abort cleanup") {
+		t.Fatalf("help:\n%s", stdout)
+	}
+}

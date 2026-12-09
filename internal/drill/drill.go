@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -36,6 +37,9 @@ const (
 	pushTimeout         = 30 * time.Second
 )
 
+// cleanupWait bounds how long cleanup waits for a still-running Restore to stop writing into the sandbox.
+var cleanupWait = 3 * time.Minute
+
 // Deps are the cluster clients the drill uses.
 type Deps struct {
 	Kube    kubernetes.Interface
@@ -55,6 +59,7 @@ type Options struct {
 	Pushgateway                     string
 	Version                         string
 	Stdout                          io.Writer
+	Logger                          *slog.Logger
 }
 
 type runner struct {
@@ -90,6 +95,9 @@ func Run(ctx context.Context, d *config.Drill, deps Deps, opt Options) (*report.
 	if opt.Stdout == nil {
 		opt.Stdout = io.Discard
 	}
+	if opt.Logger == nil {
+		opt.Logger = slog.Default()
+	}
 
 	s := &runner{d: d, deps: deps, opt: opt, timeout: max(opt.Timeout, d.Spec.Objectives.RTO.Duration)}
 	s.r = &report.Report{
@@ -123,7 +131,7 @@ func Run(ctx context.Context, d *config.Drill, deps Deps, opt Options) (*report.
 	s.in.Checks = s.r.Checks
 	s.r.Verdict, s.r.Reasons = Decide(s.in)
 	s.r.FinishedAt = time.Now().UTC()
-	slog.Info("drill finished", "drill", s.r.Drill, "run", s.r.RunID, "verdict", s.r.Verdict)
+	opt.Logger.Info("drill finished", "drill", s.r.Drill, "run", s.r.RunID, "verdict", s.r.Verdict)
 
 	if opt.Pushgateway != "" {
 		s.push()
@@ -138,7 +146,7 @@ func Run(ctx context.Context, d *config.Drill, deps Deps, opt Options) (*report.
 
 func (s *runner) warn(format string, a ...any) {
 	msg := fmt.Sprintf(format, a...)
-	slog.Warn(msg, "drill", s.r.Drill, "run", s.r.RunID)
+	s.opt.Logger.Warn(msg, "drill", s.r.Drill, "run", s.r.RunID)
 	s.r.Warnings = append(s.r.Warnings, msg)
 }
 
@@ -208,13 +216,7 @@ func (s *runner) dryRun(ctx context.Context) (*report.Report, string, error) {
 	fmt.Fprintf(w, "plan: drill %s run %s (dry run, nothing created)\n", s.r.Drill, s.r.RunID)
 	fmt.Fprintf(w, "backup: %s completed %s age %s\n", s.r.Backup.Name,
 		s.r.Backup.CompletionTimestamp.Format(time.RFC3339), s.in.BackupAge.Round(time.Second))
-	srcs := slices.Sorted(func(yield func(string) bool) {
-		for k := range s.mapping {
-			if !yield(k) {
-				return
-			}
-		}
-	})
+	srcs := slices.Sorted(maps.Keys(s.mapping))
 	for _, src := range srcs {
 		fmt.Fprintf(w, "sandbox: %s -> %s\n", src, s.mapping[src])
 	}
@@ -246,9 +248,6 @@ func (s *runner) execute(ctx context.Context) {
 		return
 	}
 
-	start := time.Now() // keeps the monotonic reading for RTO maths
-	startUTC := start.UTC()
-	s.r.Restore.StartedAt = &startUTC
 	if err := velero.CreateRestore(ctx, s.deps.Dynamic, s.restore); err != nil {
 		// a pre-existing Restore of that name is not ours to delete
 		s.restoreCreated = !apierrors.IsAlreadyExists(err)
@@ -257,7 +256,10 @@ func (s *runner) execute(ctx context.Context) {
 		return
 	}
 	s.restoreCreated = true
-	slog.Info("restore created", "restore", s.r.Restore.Name, "sandboxes", s.mapping)
+	start := time.Now() // keeps the monotonic reading for RTO maths
+	startUTC := start.UTC()
+	s.r.Restore.StartedAt = &startUTC
+	s.opt.Logger.Info("restore created", "restore", s.r.Restore.Name, "sandboxes", s.mapping)
 
 	deadline := start.Add(s.timeout)
 	dctx, cancel := context.WithDeadline(ctx, deadline)
@@ -281,7 +283,7 @@ func (s *runner) execute(ctx context.Context) {
 	}
 	finished := time.Now().UTC()
 	s.r.Restore.FinishedAt = &finished
-	slog.Info("restore finished", "restore", s.r.Restore.Name, "phase", st.Phase)
+	s.opt.Logger.Info("restore finished", "restore", s.r.Restore.Name, "phase", st.Phase)
 
 	switch st.Phase {
 	case "Failed", "FailedValidation":
@@ -335,40 +337,39 @@ func (s *runner) runChecks(ctx, dctx context.Context, start, deadline time.Time)
 	}
 }
 
-// cleanup removes the Restore and this run's sandboxes with a fresh context; failures become warnings.
+// cleanup waits for a running Restore to stop, then removes this run's sandboxes and the Restore; failures become warnings.
 func (s *runner) cleanup() {
 	sp := &s.d.Spec
 	if sp.Sandbox.Keep {
 		s.warn("sandbox kept (spec.sandbox.keep): namespaces %v, restore %s/%s", s.mapping, sp.Velero.Namespace, s.r.Restore.Name)
 		return
 	}
+	// Deleting the Restore CR does not stop Velero, which would recreate the namespace without our labels.
+	if s.restoreCreated && !velero.IsTerminal(s.r.Restore.Phase) {
+		wctx, cancel := context.WithTimeout(context.Background(), cleanupWait)
+		_, err := velero.GetRestore(wctx, s.deps.Dynamic, sp.Velero.Namespace, s.r.Restore.Name)
+		if !apierrors.IsNotFound(err) {
+			st, err := velero.WaitRestore(wctx, s.deps.Dynamic, sp.Velero.Namespace, s.r.Restore.Name, s.opt.PollInterval)
+			if err != nil || !velero.IsTerminal(st.Phase) {
+				s.warn("restore %s still running at cleanup; sandbox may be recreated", s.r.Restore.Name)
+			}
+		}
+		cancel()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
 	defer cancel()
+	for _, err := range sandbox.Cleanup(ctx, s.deps.Kube, s.mapping, s.r.RunID) {
+		s.warn("cleanup: %v", err)
+	}
 	if s.restoreCreated {
 		if err := velero.DeleteRestore(ctx, s.deps.Dynamic, sp.Velero.Namespace, s.r.Restore.Name); err != nil {
 			s.warn("cleanup: %v", err)
 		}
 	}
-	for _, err := range sandbox.Cleanup(ctx, s.deps.Kube, s.mapping, s.r.RunID) {
-		s.warn("cleanup: %v", err)
-	}
 }
 
 func (s *runner) push() {
-	failed := 0
-	for _, c := range s.r.Checks {
-		if c.Status == "fail" || c.Status == "error" {
-			failed++
-		}
-	}
-	body := metrics.Render(metrics.Input{
-		Drill:            s.r.Drill,
-		Verdict:          string(s.r.Verdict),
-		RTOSeconds:       s.r.Measured.RTOSeconds,
-		BackupAgeSeconds: s.r.Measured.BackupAgeSeconds,
-		ChecksFailed:     failed,
-		Finished:         s.r.FinishedAt,
-	})
+	body := metrics.Render(report.MetricsInput(s.r))
 	ctx, cancel := context.WithTimeout(context.Background(), pushTimeout)
 	defer cancel()
 	if err := metrics.Push(ctx, &http.Client{Timeout: pushTimeout}, s.opt.Pushgateway, s.r.Drill, body); err != nil {

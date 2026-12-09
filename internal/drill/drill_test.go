@@ -6,11 +6,14 @@ import (
 	"crypto/ed25519"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -160,6 +163,7 @@ func (e *env) opts() Options {
 	return Options{
 		Out: e.out, Key: e.priv, Timeout: 2 * time.Second, Interval: 5 * time.Millisecond,
 		PollInterval: 5 * time.Millisecond, Version: "test", Stdout: e.stdout,
+		Logger: slog.New(slog.DiscardHandler),
 	}
 }
 
@@ -309,6 +313,7 @@ func TestRunRestoreTimeoutCleansUp(t *testing.T) {
 	e := newEnv(t, "InProgress", backupObj("nightly-1", time.Now().Add(-time.Hour)))
 	opt := e.opts()
 	opt.Timeout = 50 * time.Millisecond
+	shortCleanupWait(t, 100*time.Millisecond)
 	start := time.Now()
 	r, dir, err := Run(context.Background(), loadDrill(t, "100ms"), e.deps(), opt)
 	if err != nil {
@@ -330,6 +335,9 @@ func TestRunRestoreTimeoutCleansUp(t *testing.T) {
 	}
 	if e.exec.calls != 0 {
 		t.Fatal("no check may run after a restore timeout")
+	}
+	if !hasWarning(r, "still running at cleanup; sandbox may be recreated") {
+		t.Fatalf("warnings %q", r.Warnings)
 	}
 	verifyBundle(t, dir, e.priv)
 	assertCleaned(t, e)
@@ -490,12 +498,16 @@ func TestRunPushgateway(t *testing.T) {
 	e := newEnv(t, "Completed", backupObj("nightly-1", time.Now().Add(-time.Hour)))
 	opt := e.opts()
 	opt.Pushgateway = srv.URL
-	r, _, err := Run(context.Background(), loadDrill(t, "15m"), e.deps(), opt)
+	r, dir, err := Run(context.Background(), loadDrill(t, "15m"), e.deps(), opt)
 	if err != nil || r.Verdict != report.Pass {
 		t.Fatalf("err %v verdict %s %q", err, r.Verdict, r.Reasons)
 	}
 	if !bytes.Contains(got, []byte(`restorewitness_drill_success{drill="orders-db"} 1`)) {
 		t.Fatalf("pushed body:\n%s", got)
+	}
+	prom, err := os.ReadFile(filepath.Join(dir, "metrics.prom"))
+	if err != nil || !bytes.Equal(got, prom) {
+		t.Fatalf("pushed metrics differ from signed metrics.prom (%v):\n%s\n---\n%s", err, got, prom)
 	}
 
 	opt.Pushgateway = "http://127.0.0.1:1"
@@ -515,4 +527,144 @@ func TestRunRequiresKey(t *testing.T) {
 	if len(e.kube.Actions())+len(e.dyn.Actions()) != 0 {
 		t.Fatal("no cluster call may happen before the key check")
 	}
+}
+
+func hasWarning(r *report.Report, sub string) bool {
+	return strings.Contains(strings.Join(r.Warnings, "\n"), sub)
+}
+
+func shortCleanupWait(t *testing.T, d time.Duration) {
+	t.Helper()
+	prev := cleanupWait
+	cleanupWait = d
+	t.Cleanup(func() { cleanupWait = prev })
+}
+
+// TestRunCleanupWaitsForTerminalRestore: Velero keeps restoring after a timeout, so sandboxes go only once the Restore is terminal.
+func TestRunCleanupWaitsForTerminalRestore(t *testing.T) {
+	e := newEnv(t, "InProgress", backupObj("nightly-1", time.Now().Add(-time.Hour)))
+	var created, completedAt, nsDeletedAt, restoreDeletedAt atomic.Value
+	e.dyn.PrependReactor("create", "restores", func(clienttesting.Action) (bool, runtime.Object, error) {
+		created.Store(time.Now())
+		return false, nil, nil
+	})
+	e.dyn.PrependReactor("get", "restores", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		c, ok := created.Load().(time.Time)
+		if !ok || time.Since(c) < 200*time.Millisecond {
+			return false, nil, nil
+		}
+		g := a.(clienttesting.GetAction)
+		obj, err := e.dyn.Tracker().Get(a.GetResource(), g.GetNamespace(), g.GetName())
+		if err != nil {
+			return true, nil, err
+		}
+		u := obj.(*unstructured.Unstructured).DeepCopy()
+		_ = unstructured.SetNestedField(u.Object, "Completed", "status", "phase")
+		if completedAt.Load() == nil {
+			completedAt.Store(time.Now())
+		}
+		return true, u, nil
+	})
+	e.dyn.PrependReactor("delete", "restores", func(clienttesting.Action) (bool, runtime.Object, error) {
+		restoreDeletedAt.Store(time.Now())
+		return false, nil, nil
+	})
+	e.kube.PrependReactor("delete", "namespaces", func(clienttesting.Action) (bool, runtime.Object, error) {
+		nsDeletedAt.Store(time.Now())
+		return false, nil, nil
+	})
+	opt := e.opts()
+	opt.Timeout = 50 * time.Millisecond
+	r, dir, err := Run(context.Background(), loadDrill(t, "50ms"), e.deps(), opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Verdict != report.Fail || !hasReason(r, "restore did not finish before timeout") {
+		t.Fatalf("verdict %s reasons %q", r.Verdict, r.Reasons)
+	}
+	if hasWarning(r, "still running") {
+		t.Fatalf("restore finished during cleanup wait, warnings %q", r.Warnings)
+	}
+	done, ok1 := completedAt.Load().(time.Time)
+	nsDel, ok2 := nsDeletedAt.Load().(time.Time)
+	rDel, ok3 := restoreDeletedAt.Load().(time.Time)
+	if !ok1 || !ok2 || !ok3 {
+		t.Fatalf("completed %v nsDeleted %v restoreDeleted %v", ok1, ok2, ok3)
+	}
+	if nsDel.Before(done) {
+		t.Fatal("sandbox deleted while the Restore was still running")
+	}
+	if rDel.Before(nsDel) {
+		t.Fatal("Restore must be deleted after the sandbox namespaces")
+	}
+	verifyBundle(t, dir, e.priv)
+	assertCleaned(t, e)
+}
+
+func TestRunContextCancelErrorCleansUp(t *testing.T) {
+	e := newEnv(t, "InProgress", backupObj("nightly-1", time.Now().Add(-time.Hour)))
+	shortCleanupWait(t, 50*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	r, dir, err := Run(ctx, loadDrill(t, "15m"), e.deps(), e.opts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Verdict != report.Error || !hasReason(r, "drill interrupted") {
+		t.Fatalf("verdict %s reasons %q", r.Verdict, r.Reasons)
+	}
+	verifyBundle(t, dir, e.priv)
+	assertCleaned(t, e)
+}
+
+func TestRunRestoreFailedCleansUp(t *testing.T) {
+	e := newEnv(t, "Failed", backupObj("nightly-1", time.Now().Add(-time.Hour)))
+	r, dir, err := Run(context.Background(), loadDrill(t, "15m"), e.deps(), e.opts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Verdict != report.Fail || !hasReason(r, "restore phase Failed") || r.Restore.Phase != "Failed" {
+		t.Fatalf("verdict %s reasons %q restore %+v", r.Verdict, r.Reasons, r.Restore)
+	}
+	for _, c := range r.Checks {
+		if c.Status != "skipped" {
+			t.Fatalf("check %+v should be skipped", c)
+		}
+	}
+	if e.exec.calls != 0 {
+		t.Fatal("checks ran after a failed restore")
+	}
+	verifyBundle(t, dir, e.priv)
+	assertCleaned(t, e)
+}
+
+func TestRunCreateRestoreErrorCleansSandbox(t *testing.T) {
+	e := newEnv(t, "Completed", backupObj("nightly-1", time.Now().Add(-time.Hour)))
+	e.dyn.PrependReactor("create", "restores", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, fmt.Errorf("admission denied")
+	})
+	r, dir, err := Run(context.Background(), loadDrill(t, "15m"), e.deps(), e.opts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Verdict != report.Error || !hasReason(r, "admission denied") {
+		t.Fatalf("verdict %s reasons %q", r.Verdict, r.Reasons)
+	}
+	if r.Restore.StartedAt != nil {
+		t.Fatal("Restore.StartedAt must stay unset when the Restore was never created")
+	}
+	if hasWarning(r, "still running") {
+		t.Fatalf("a Restore that does not exist is not running: %q", r.Warnings)
+	}
+	created := false
+	for _, a := range e.kube.Actions() {
+		if a.GetVerb() == "create" && a.GetResource().Resource == "namespaces" {
+			created = true
+		}
+	}
+	if !created {
+		t.Fatal("test precondition: sandbox should have been created")
+	}
+	verifyBundle(t, dir, e.priv)
+	assertCleaned(t, e)
 }
