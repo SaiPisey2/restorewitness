@@ -1,0 +1,26 @@
+apiVersion: restorewitness.dev/v1alpha1
+kind: Drill
+metadata:
+  name: stateful-app
+spec:
+  velero:
+    backup:
+      latestFrom:
+        schedule: nightly
+  namespaces: [stateful-app]
+  objectives:
+    rto: 15m
+    rpo: 24h
+  checks:
+    - name: app-pod-ready
+      podsReady: {namespace: stateful-app, selector: "app=stateful-app"}
+    - name: config-present
+      resourceExists: {namespace: stateful-app, apiVersion: v1, kind: ConfigMap, name: app-config}
+    - name: fixture-rows-restored
+      exec:
+        namespace: stateful-app
+        selector: "app=stateful-app"
+        command: ["sh", "-c", "wc -l < /data/fixture.txt"]
+        expect: {exitCode: 0, stdoutRegex: "^1000\\s*$"}
+        redact: true
+  compliance: ["SOC2:A1.3", "ISO27001:A.8.13"]

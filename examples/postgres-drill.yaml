@@ -1,0 +1,25 @@
+apiVersion: restorewitness.dev/v1alpha1
+kind: Drill
+metadata:
+  name: orders-postgres
+spec:
+  velero:
+    backup:
+      latestFrom:
+        includesNamespace: orders
+  namespaces: [orders]
+  objectives:
+    rto: 30m
+    rpo: 24h
+  checks:
+    - name: postgres-ready
+      podsReady: {namespace: orders, selector: "app=postgres"}
+    - name: orders-table-has-rows
+      exec:
+        namespace: orders
+        selector: "app=postgres"
+        container: postgres
+        command: ["psql", "-U", "postgres", "-tAc", "select count(*) from orders"]
+        expect: {exitCode: 0, stdoutRegex: "^[1-9][0-9]*\\s*$"}
+        redact: true
+  compliance: ["SOC2:A1.3"]

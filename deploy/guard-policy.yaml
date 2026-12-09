@@ -1,0 +1,34 @@
+# Denies the restorewitness ServiceAccount any namespace create/delete outside rw- sandboxes.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: restorewitness-sandbox-only
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "DELETE"]
+        resources: ["namespaces"]
+  matchConditions:
+    - name: restorewitness-only
+      expression: "request.userInfo.username == 'system:serviceaccount:restorewitness:restorewitness'"
+  variables:
+    - name: target
+      expression: "request.operation == 'DELETE' ? oldObject : object"
+  validations:
+    - expression: >-
+        variables.target.metadata.name.startsWith('rw-') &&
+        has(variables.target.metadata.labels) &&
+        'restorewitness.dev/sandbox' in variables.target.metadata.labels &&
+        variables.target.metadata.labels['restorewitness.dev/sandbox'] == 'true'
+      message: "restorewitness may only create or delete rw- namespaces labelled restorewitness.dev/sandbox=true"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: restorewitness-sandbox-only
+spec:
+  policyName: restorewitness-sandbox-only
+  validationActions: ["Deny"]

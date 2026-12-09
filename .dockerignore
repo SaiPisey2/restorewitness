@@ -1,0 +1,8 @@
+.git
+.worktrees
+.superpowers
+docs
+bin
+dist
+runs
+*.key

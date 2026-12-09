@@ -1,0 +1,52 @@
+# Provide: ConfigMap restorewitness-drill (key drill.yaml), Secret restorewitness-key (key rw.key),
+# PVC restorewitness-evidence.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: restorewitness
+  namespace: restorewitness
+spec:
+  schedule: "0 3 * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          serviceAccountName: restorewitness
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: sweep
+              image: ghcr.io/saipisey2/restorewitness:v0.1.0
+              args: ["sweep", "--older-than", "6h"]
+              securityContext: &sc
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+          containers:
+            - name: drill
+              image: ghcr.io/saipisey2/restorewitness:v0.1.0
+              args: ["drill", "-f", "/config/drill.yaml", "--key", "/keys/rw.key", "--out", "/evidence"]
+              securityContext: *sc
+              volumeMounts:
+                - {name: config, mountPath: /config, readOnly: true}
+                - {name: key, mountPath: /keys, readOnly: true}
+                - {name: evidence, mountPath: /evidence}
+          volumes:
+            - name: config
+              configMap:
+                name: restorewitness-drill
+            - name: key
+              secret:
+                secretName: restorewitness-key
+            - name: evidence
+              persistentVolumeClaim:
+                claimName: restorewitness-evidence
