@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,5 +66,44 @@ func TestKeygenAndVerifyCLI(t *testing.T) {
 	}
 	if _, _, err = runCLI("verify", bundle, "--pub", filepath.Join(d, "nope.pub")); exitCode(err) != 3 {
 		t.Fatalf("bad pub: %v", err)
+	}
+
+	if _, _, err = runCLI("verify", bundle, "--expect", ""); exitCode(err) != 3 {
+		t.Fatalf("empty expect: %v", err)
+	}
+	if _, _, err = runCLI("verify", bundle, "--pub", ""); exitCode(err) != 3 {
+		t.Fatalf("empty pub: %v", err)
+	}
+}
+
+func TestVerifyExpectPubDisagree(t *testing.T) {
+	d := t.TempDir()
+	a, b := filepath.Join(d, "a"), filepath.Join(d, "b")
+	fpA, _, err := runCLI("keygen", "--out", a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runCLI("keygen", "--out", b); err != nil {
+		t.Fatal(err)
+	}
+	priv, _ := evidence.LoadPrivateKey(a + ".key")
+	bundle := filepath.Join(d, "bundle")
+	if err := os.Mkdir(bundle, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundle, "report.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := evidence.Sign(bundle, priv, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	fp := strings.TrimSpace(fpA)
+	_, _, err = runCLI("verify", bundle, "--expect", fp, "--pub", b+".pub")
+	var ee *exitError
+	if !errors.As(err, &ee) || ee.code != 3 || !strings.Contains(ee.msg, "--expect and --pub disagree") {
+		t.Fatalf("disagree: %v", err)
+	}
+	if _, _, err = runCLI("verify", bundle, "--expect", fp, "--pub", a+".pub"); err != nil {
+		t.Fatalf("agree: %v", err)
 	}
 }

@@ -42,6 +42,10 @@ func Verify(dir, expectFingerprint string, pub ed25519.PublicKey) (VerifyResult,
 		problem("bad manifest: %v", err)
 		return finish()
 	}
+	if m.Schema != ManifestSchema {
+		problem("bad manifest: unsupported schema")
+		return finish()
+	}
 	raw, err := base64.StdEncoding.DecodeString(m.PublicKey)
 	if err != nil || len(raw) != ed25519.PublicKeySize {
 		problem("bad manifest: invalid public key")
@@ -85,7 +89,10 @@ func Verify(dir, expectFingerprint string, pub ed25519.PublicKey) (VerifyResult,
 		case !e.Type().IsRegular():
 			problem("not a regular file: %s", name)
 		default:
-			if got, err := hashFile(filepath.Join(dir, name)); err != nil || got != want {
+			got, err := hashFile(filepath.Join(dir, name))
+			if err != nil {
+				problem("hash mismatch: %s: %v", name, err)
+			} else if got != want {
 				problem("hash mismatch: %s", name)
 			}
 		}

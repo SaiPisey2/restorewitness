@@ -16,13 +16,22 @@ func newVerifyCmd() *cobra.Command {
 		Short: "Verify a signed evidence bundle",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("expect") && expect == "" {
+				return &exitError{code: 3, msg: "--expect must not be empty"}
+			}
 			var pub ed25519.PublicKey
-			if pubPath != "" {
+			if cmd.Flags().Changed("pub") {
+				if pubPath == "" {
+					return &exitError{code: 3, msg: "--pub must not be empty"}
+				}
 				p, err := evidence.LoadPublicKey(pubPath)
 				if err != nil {
 					return &exitError{code: 3, msg: err.Error()}
 				}
 				pub = p
+				if expect != "" && evidence.Fingerprint(p) != expect {
+					return &exitError{code: 3, msg: "--expect and --pub disagree"}
+				}
 			}
 			res, err := evidence.Verify(args[0], expect, pub)
 			if err != nil {

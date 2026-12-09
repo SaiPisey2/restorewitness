@@ -43,6 +43,11 @@ func Sign(dir string, priv ed25519.PrivateKey, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	for _, n := range []string{manifestName, sigName} {
+		if fi, err := os.Lstat(filepath.Join(dir, n)); err == nil && !fi.Mode().IsRegular() {
+			return fmt.Errorf("evidence: %s exists and is not a regular file", n)
+		}
+	}
 	files := map[string]string{}
 	for _, e := range entries {
 		name := e.Name()

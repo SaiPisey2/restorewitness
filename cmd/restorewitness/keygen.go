@@ -2,7 +2,9 @@ package main
 
 import (
 	"crypto/ed25519"
+	"errors"
 	"fmt"
+	"io/fs"
 
 	"github.com/spf13/cobra"
 
@@ -21,7 +23,11 @@ func newKeygenCmd() *cobra.Command {
 				return &exitError{code: 2, msg: err.Error()}
 			}
 			if err := evidence.WriteKeyPair(out, priv); err != nil {
-				return &exitError{code: 3, msg: err.Error()}
+				code := 2
+				if errors.Is(err, fs.ErrExist) {
+					code = 3
+				}
+				return &exitError{code: code, msg: err.Error()}
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), evidence.Fingerprint(priv.Public().(ed25519.PublicKey)))
 			return nil

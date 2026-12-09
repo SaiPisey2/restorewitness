@@ -2,6 +2,8 @@ package evidence
 
 import (
 	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -104,49 +106,99 @@ func TestVerifyUnpinnedStillOK(t *testing.T) {
 
 func TestVerifyTamperCases(t *testing.T) {
 	other, _ := GenerateKey()
+	pinOfSigner := "@signer"
 	cases := []struct {
 		name   string
-		mutate func(t *testing.T, dir string)
+		mutate func(dir string) error
 		expect string
 		pub    ed25519.PublicKey
 		want   string
 	}{
-		{"modified file", func(t *testing.T, d string) {
-			os.WriteFile(filepath.Join(d, "report.md"), []byte("tampered"), 0o644)
+		{"modified file", func(d string) error {
+			return os.WriteFile(filepath.Join(d, "report.md"), []byte("tampered"), 0o644)
 		}, "", nil, "hash mismatch: report.md"},
-		{"deleted file", func(t *testing.T, d string) {
-			os.Remove(filepath.Join(d, "junit.xml"))
+		{"deleted file", func(d string) error {
+			return os.Remove(filepath.Join(d, "junit.xml"))
 		}, "", nil, "missing file: junit.xml"},
-		{"extra file", func(t *testing.T, d string) {
-			os.WriteFile(filepath.Join(d, "extra.txt"), []byte("x"), 0o644)
+		{"extra file", func(d string) error {
+			return os.WriteFile(filepath.Join(d, "extra.txt"), []byte("x"), 0o644)
 		}, "", nil, "unexpected file: extra.txt"},
-		{"file replaced by dir", func(t *testing.T, d string) {
-			os.Remove(filepath.Join(d, "report.json"))
-			os.Mkdir(filepath.Join(d, "report.json"), 0o755)
+		{"file replaced by dir", func(d string) error {
+			if err := os.Remove(filepath.Join(d, "report.json")); err != nil {
+				return err
+			}
+			return os.Mkdir(filepath.Join(d, "report.json"), 0o755)
 		}, "", nil, "not a regular file: report.json"},
-		{"manifest edited", func(t *testing.T, d string) {
-			b, _ := os.ReadFile(filepath.Join(d, "manifest.json"))
-			os.WriteFile(filepath.Join(d, "manifest.json"), []byte(strings.Replace(string(b), "2026", "2027", 1)), 0o644)
+		{"manifest edited", func(d string) error {
+			b, err := os.ReadFile(filepath.Join(d, "manifest.json"))
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(d, "manifest.json"), []byte(strings.Replace(string(b), "2026", "2027", 1)), 0o644)
 		}, "", nil, "bad signature"},
-		{"signature garbage", func(t *testing.T, d string) {
-			os.WriteFile(filepath.Join(d, "manifest.sig"), []byte("!!!notbase64\n"), 0o644)
+		{"signature garbage", func(d string) error {
+			return os.WriteFile(filepath.Join(d, "manifest.sig"), []byte("!!!notbase64\n"), 0o644)
 		}, "", nil, "bad signature"},
-		{"manifest not json", func(t *testing.T, d string) {
-			os.WriteFile(filepath.Join(d, "manifest.json"), []byte("{nope"), 0o644)
+		{"manifest not json", func(d string) error {
+			return os.WriteFile(filepath.Join(d, "manifest.json"), []byte("{nope"), 0o644)
 		}, "", nil, "bad manifest"},
-		{"wrong pin", func(t *testing.T, d string) {}, Fingerprint(pubOf(other)), nil, "key mismatch: expected " + Fingerprint(pubOf(other))},
-		{"wrong pub file", func(t *testing.T, d string) {}, "", pubOf(other), "key mismatch"},
+		{"signature missing", func(d string) error {
+			return os.Remove(filepath.Join(d, "manifest.sig"))
+		}, "", nil, "bad signature"},
+		{"symlink replacing listed file", func(d string) error {
+			if err := os.Remove(filepath.Join(d, "report.md")); err != nil {
+				return err
+			}
+			return os.Symlink("report.json", filepath.Join(d, "report.md"))
+		}, "", nil, "not a regular file: report.md"},
+		{"tampered file with correct pin", func(d string) error {
+			return os.WriteFile(filepath.Join(d, "report.md"), []byte("tampered"), 0o644)
+		}, pinOfSigner, nil, "hash mismatch: report.md"},
+		{"swapped publicKey in manifest", func(d string) error {
+			b, err := os.ReadFile(filepath.Join(d, "manifest.json"))
+			if err != nil {
+				return err
+			}
+			var m Manifest
+			if err := json.Unmarshal(b, &m); err != nil {
+				return err
+			}
+			m.PublicKey = base64.StdEncoding.EncodeToString(pubOf(other))
+			nb, err := json.MarshalIndent(m, "", "  ")
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(d, "manifest.json"), append(nb, '\n'), 0o644)
+		}, "", nil, "bad signature"},
+		{"unsupported schema", func(d string) error {
+			b, err := os.ReadFile(filepath.Join(d, "manifest.json"))
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(d, "manifest.json"), []byte(strings.Replace(string(b), "manifest/v1", "manifest/v9", 1)), 0o644)
+		}, "", nil, "bad manifest: unsupported schema"},
+		{"wrong pin", func(string) error { return nil }, Fingerprint(pubOf(other)), nil, "key mismatch: expected " + Fingerprint(pubOf(other))},
+		{"wrong pub file", func(string) error { return nil }, "", pubOf(other), "key mismatch"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			dir, _ := signedBundle(t)
-			c.mutate(t, dir)
-			res, err := Verify(dir, c.expect, c.pub)
+			dir, priv := signedBundle(t)
+			if err := c.mutate(dir); err != nil {
+				t.Fatal(err)
+			}
+			expect := c.expect
+			if expect == pinOfSigner {
+				expect = Fingerprint(pubOf(priv))
+			}
+			res, err := Verify(dir, expect, c.pub)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if res.OK || res.KeyPinned {
+			if res.OK {
 				t.Fatalf("expected failure, got %+v", res)
+			}
+			if res.KeyPinned != (c.expect == pinOfSigner) {
+				t.Fatalf("KeyPinned = %v in %+v", res.KeyPinned, res)
 			}
 			found := false
 			for _, p := range res.Problems {
@@ -178,5 +230,35 @@ func TestSignRejectsSubdir(t *testing.T) {
 	os.Symlink("report.md", filepath.Join(dir, "link"))
 	if err := Sign(dir, priv, time.Now()); err == nil {
 		t.Fatal("expected error for symlink")
+	}
+}
+
+func TestSignRejectsSymlinkedManifest(t *testing.T) {
+	priv, _ := GenerateKey()
+	dir := newBundle(t)
+	if err := os.Symlink("report.md", filepath.Join(dir, "manifest.sig")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Sign(dir, priv, time.Now()); err == nil {
+		t.Fatal("expected error for symlinked manifest.sig")
+	}
+}
+
+func TestVerifyUnreadableFileReportsCause(t *testing.T) {
+	dir, _ := signedBundle(t)
+	p := filepath.Join(dir, "report.md")
+	if err := os.Chmod(p, 0); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := os.Open(p); err == nil {
+		f.Close()
+		t.Skip("file still readable (root?)")
+	}
+	res, err := Verify(dir, "", nil)
+	if err != nil || res.OK {
+		t.Fatalf("got %+v %v", res, err)
+	}
+	if len(res.Problems) != 1 || !strings.HasPrefix(res.Problems[0], "hash mismatch: report.md: ") {
+		t.Fatalf("problems %v", res.Problems)
 	}
 }
