@@ -341,6 +341,7 @@ make e2e    # end-to-end test on kind
 - sandbox namespaces and `rw-` Restores are gone after both drills, and the source namespace is unchanged (same UID and resourceVersion);
 - the restored pod cannot reach the network (deny-all is enforced);
 - the guard policies deny the ServiceAccount creating a namespace outside `rw-`, allow labelled `rw-` namespaces, deny exec outside `rw-` namespaces, deny a Restore without `namespaceMapping`, and deny a NetworkPolicy in a source namespace;
+- a pass drill run with a token-only kubeconfig for the `restorewitness` ServiceAccount succeeds, which proves the shipped RBAC and all four policies allow a legitimate drill, and a drill with `sandbox.prefix: zz-` is denied by the namespace guard;
 - `sweep` removes an orphaned labelled sandbox and leaves an unlabelled `rw-` namespace alone.
 
 Set `KEEP_CLUSTER=1` to keep the cluster, or `FRESH=1` to recreate it.

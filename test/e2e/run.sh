@@ -252,6 +252,44 @@ k -n rw-exec-test wait --for=condition=Ready pod/probe --timeout=90s >/dev/null
 check "(h) SA exec into a rw- namespace pod is allowed" k --as="$SA" -n rw-exec-test exec probe -- true
 k delete ns rw-exec-test --wait=false >/dev/null 2>&1 || true
 
+echo "== service account drill"
+# Real SA identity: token-only kubeconfig, so the shipped RBAC and all four policies apply.
+k -n restorewitness create token restorewitness --duration=30m > "$WORK/sa.token"
+SERVER="$(kubectl config view --raw --minify --context "$CTX" -o jsonpath='{.clusters[0].cluster.server}')"
+kubectl config view --raw --minify --context "$CTX" -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > "$WORK/sa-ca.crt"
+SAKC="$WORK/sa.kubeconfig"
+kubectl config set-cluster sa-kind --kubeconfig "$SAKC" --server "$SERVER" --certificate-authority "$WORK/sa-ca.crt" --embed-certs=true >/dev/null
+kubectl config set-credentials restorewitness --kubeconfig "$SAKC" --token "$(cat "$WORK/sa.token")" >/dev/null
+kubectl config set-context sa --kubeconfig "$SAKC" --cluster sa-kind --user restorewitness >/dev/null
+kubectl config use-context sa --kubeconfig "$SAKC" >/dev/null
+expect_eq "(i) kubeconfig identity is the restorewitness SA" \
+  "$(kubectl --kubeconfig "$SAKC" auth whoami -o jsonpath='{.status.userInfo.username}' 2>/dev/null)" "$SA"
+sa_drill() { # sa_drill NAME OUTDIR -> sets RC, LINE
+  set +e
+  "$BIN" drill -f "$WORK/$1.yaml" --kubeconfig "$SAKC" --key "$WORK/rw.key" --out "$2" --interval 2s >"$WORK/$1.out" 2>"$WORK/$1.stderr"
+  RC=$?
+  set -e
+  LINE="$(tail -1 "$WORK/$1.out")"
+  echo "   $LINE"
+}
+cp "$WORK/pass.yaml" "$WORK/sa-pass.yaml"
+sa_drill sa-pass "$WORK/runs-sa"
+expect_eq "(i) SA pass drill exits 0" "$RC" 0
+SA_BUNDLE="$(bundle_of "$LINE")"
+[ -n "$SA_BUNDLE" ] && [ -d "$SA_BUNDLE" ] || { echo "no SA bundle (RC=$RC)" >&2; exit 1; }
+expect_eq "(i) SA report verdict PASS" "$(jq -r .verdict "$SA_BUNDLE/report.json")" PASS
+expect_eq "(i) SA drill: every check passed" "$(jq -r '[.checks[] | select(.status!="pass")] | length' "$SA_BUNDLE/report.json")" 0
+check "(i) SA bundle verify --expect succeeds" "$BIN" verify "$SA_BUNDLE" --expect "$FP"
+check "(i) sandbox namespaces gone after SA drill" wait_no_sandboxes
+check "(i) no rw- restores left after SA drill" no_rw_restores
+# A drill with another prefix must be stopped by the namespace guard.
+sed 's/^  namespaces: \[shop\]$/&\n  sandbox: {prefix: zz-}/' "$WORK/pass.yaml" > "$WORK/sa-zz.yaml"
+grep -q 'prefix: zz-' "$WORK/sa-zz.yaml" || { echo "zz drill not generated" >&2; exit 1; }
+sa_drill sa-zz "$WORK/runs-sa"
+if [ "$RC" != 0 ]; then pass "(i) SA drill with prefix zz- does not succeed (exit $RC)"; else fail "(i) SA drill with prefix zz- does not succeed"; fi
+check "(i) zz- denial comes from the namespace guard" grep -q restorewitness-sandbox-only "$WORK/sa-zz.out" "$WORK/sa-zz.stderr"
+expect_eq "(i) no zz- namespace left behind" "$(k get ns -o name | grep -c 'namespace/zz-' || true)" 0
+
 echo "== sweep"
 cat <<YAML | k apply -f - >/dev/null
 apiVersion: v1
