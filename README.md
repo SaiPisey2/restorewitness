@@ -33,7 +33,13 @@ go install github.com/SaiPisey2/restorewitness/cmd/restorewitness@v0.1.0
 
 Release binaries for linux and darwin on amd64 and arm64 are attached to each GitHub release, with a `SHA256SUMS` file. Each tarball holds the binary, `LICENSE` and `README.md`.
 
-To build a container image:
+Pull the container image:
+
+```sh
+docker pull ghcr.io/saipisey2/restorewitness:v0.1.0
+```
+
+Or build it yourself:
 
 ```sh
 docker build --build-arg VERSION=v0.1.0 -t restorewitness:v0.1.0 .
