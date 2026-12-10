@@ -6,7 +6,7 @@ metadata:
 spec:
   version: v0.1.0
   homepage: https://github.com/SaiPisey2/restorewitness
-  shortDescription: Run Velero restore drills and write signed evidence
+  shortDescription: Run Velero restore drills with signed evidence
   description: |
     Restores a Velero backup into a labelled sandbox namespace, runs checks against
     the restored data, measures RTO and backup age, and writes a signed evidence bundle.
