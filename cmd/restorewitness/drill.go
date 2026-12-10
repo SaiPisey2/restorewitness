@@ -242,7 +242,7 @@ func runOne(ctx context.Context, cmd *cobra.Command, d *config.Drill, deps drill
 	fmt.Fprintf(cmd.OutOrStdout(), "%s %s rto=%s backupAge=%s bundle=%s\n", r.Verdict, r.Drill,
 		fmtSeconds(r.Measured.RTOSeconds, time.Millisecond), fmtSeconds(r.Measured.BackupAgeSeconds, time.Second), dir)
 	if err != nil {
-		return 2, err.Error()
+		return 2, "" // the reason line and the verdict line already report it
 	}
 	return drill.ExitCode(r.Verdict), ""
 }

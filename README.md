@@ -333,7 +333,7 @@ With `--pushgateway http://pushgateway:9091`, the drill also PUTs these metrics 
 
 ## Notifications
 
-Pass `--notify-webhook` or `--notify-slack` (or the environment variables in the flag table) to be told when a drill fails. Flags win over the environment. Notifications are sent after the bundle is written and never with `--dry-run`. If the bundle cannot be written, the verdict becomes ERROR with the reason `write bundle: ...`, a notification is still sent with an empty `bundle`, and the exit code is 2.
+Pass `--notify-webhook` or `--notify-slack` (or the environment variables in the flag table) to be told when a drill fails. Flags win over the environment. Notifications are sent after the bundle is written and never with `--dry-run`. If the bundle cannot be written, the verdict becomes ERROR with the reason `write bundle: ...`, a notification is still sent with an empty `bundle`, the ERROR verdict is pushed again to the Pushgateway if one is set, and the exit code is 2.
 
 The webhook receives a JSON POST with `drill`, `runID`, `verdict`, `reasons`, `rtoSeconds`, `backupAgeSeconds`, `startedAt`, `finishedAt` and `bundle`. Unmeasured values are `null`. Slack receives `{"text": ...}` with the verdict, RTO, backup age and one line per reason.
 

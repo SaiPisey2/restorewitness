@@ -146,6 +146,9 @@ func Run(ctx context.Context, d *config.Drill, deps Deps, opt Options) (*report.
 		s.r.Verdict = report.Error
 		s.r.Reasons = append(s.r.Reasons, err.Error())
 		opt.Logger.Error(err.Error(), "drill", s.r.Drill, "run", s.r.RunID)
+		if opt.Pushgateway != "" {
+			s.push() // replace the pushed pre-failure verdict
+		}
 		if opt.Notify.Enabled() {
 			s.notify("")
 		}

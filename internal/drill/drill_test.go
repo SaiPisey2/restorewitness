@@ -838,3 +838,32 @@ func TestNotifyOnBundleWriteError(t *testing.T) {
 		t.Fatalf("notifications %v", bodies)
 	}
 }
+
+func TestPushErrorVerdictOnBundleWriteError(t *testing.T) {
+	var mu sync.Mutex
+	var last []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		b, _ := io.ReadAll(req.Body)
+		mu.Lock()
+		last = b
+		mu.Unlock()
+	}))
+	defer srv.Close()
+	e := newEnv(t, "Completed", backupObj("nightly-1", time.Now().Add(-time.Hour)))
+	blocker := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opt := e.opts()
+	opt.Out = filepath.Join(blocker, "runs")
+	opt.Pushgateway = srv.URL
+	r, _, err := Run(context.Background(), loadDrill(t, "15m"), e.deps(), opt)
+	if err == nil || r.Verdict != report.Error {
+		t.Fatalf("err %v verdict %s", err, r.Verdict)
+	}
+	for _, want := range []string{`restorewitness_drill_success{drill="orders-db"} 0`, `restorewitness_drill_verdict{drill="orders-db",verdict="ERROR"} 1`} {
+		if !bytes.Contains(last, []byte(want)) {
+			t.Errorf("last push lacks %s:\n%s", want, last)
+		}
+	}
+}
