@@ -102,3 +102,16 @@ func TestForwardViaHungDialReturns(t *testing.T) {
 		t.Fatalf("ctx path: err=%v after %s", err, time.Since(start))
 	}
 }
+
+func TestEarlyForwardErrorClassification(t *testing.T) {
+	listen := errors.New("unable to listen on any of the requested ports: [{0 8080}]")
+	if err := earlyForwardError(listen); !isErrorClass(err) {
+		t.Fatalf("local listen failure must be an error: %v", err)
+	}
+	if err := earlyForwardError(errors.New("lost connection to pod")); isErrorClass(err) {
+		t.Fatalf("other early failures must stay a fail: %v", err)
+	}
+	if err := earlyForwardError(nil); err == nil || isErrorClass(err) {
+		t.Fatalf("nil must become a plain error: %v", err)
+	}
+}

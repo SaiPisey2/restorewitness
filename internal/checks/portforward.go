@@ -139,10 +139,7 @@ func forwardVia(ctx context.Context, dialer httpstream.Dialer, port int) (string
 		}
 		return fmt.Sprintf("127.0.0.1:%d", ports[0].Local), closeFn, nil
 	case err := <-errCh:
-		if err == nil {
-			err = errors.New("port-forward ended before it was ready")
-		}
-		return "", nil, err
+		return "", nil, earlyForwardError(err)
 	case <-ctx.Done():
 		stopFn()
 		return "", nil, ctx.Err()
@@ -150,6 +147,17 @@ func forwardVia(ctx context.Context, dialer httpstream.Dialer, port int) (string
 		stopFn()
 		return "", nil, fmt.Errorf("port-forward not ready after %s", forwardTimeout)
 	}
+}
+
+// earlyForwardError classifies a ForwardPorts exit before ready; a local listen failure is our setup, not the pod.
+func earlyForwardError(err error) error {
+	if err == nil {
+		return errors.New("port-forward ended before it was ready")
+	}
+	if m := err.Error(); strings.Contains(m, "unable to listen on") || strings.Contains(m, "Listeners failed to create") {
+		return &forwardSetupError{err}
+	}
+	return err
 }
 
 // closeLate closes a connection whose dial finished after the caller gave up.

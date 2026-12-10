@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -76,5 +77,23 @@ func TestInitNoWorkloadsExit2(t *testing.T) {
 	code, _, stderr := runMain("init", "--namespace", "empty", "--schedule", "n")
 	if code != 2 || !strings.Contains(stderr, "no Deployments or StatefulSets in namespace empty") {
 		t.Fatalf("exit %d stderr %q", code, stderr)
+	}
+}
+
+func TestInitRemovesPartialFileOnWriteError(t *testing.T) {
+	useFakeInit(t)
+	old := initWrite
+	initWrite = func(f *os.File, b []byte) error {
+		_, _ = f.Write(b[:len(b)/2])
+		return errors.New("disk full")
+	}
+	t.Cleanup(func() { initWrite = old })
+	p := filepath.Join(t.TempDir(), "drill.yaml")
+	code, _, stderr := runMain("init", "--namespace", "shop", "--backup", "b1", "-o", p)
+	if code != 2 || !strings.Contains(stderr, "disk full") {
+		t.Fatalf("exit %d stderr %q", code, stderr)
+	}
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Fatalf("partial file left behind: %v", err)
 	}
 }

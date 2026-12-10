@@ -28,7 +28,7 @@ flowchart TD
 With Go:
 
 ```sh
-go install github.com/SaiPisey2/restorewitness/cmd/restorewitness@v0.1.1
+go install github.com/SaiPisey2/restorewitness/cmd/restorewitness@v0.2.0
 ```
 
 Release binaries for linux and darwin on amd64 and arm64 are attached to each GitHub release, with a `SHA256SUMS` file. Each tarball holds the binary, `LICENSE` and `README.md`.
@@ -36,13 +36,13 @@ Release binaries for linux and darwin on amd64 and arm64 are attached to each Gi
 Pull the container image:
 
 ```sh
-docker pull ghcr.io/saipisey2/restorewitness:v0.1.1
+docker pull ghcr.io/saipisey2/restorewitness:v0.2.0
 ```
 
 Or build it yourself:
 
 ```sh
-docker build --build-arg VERSION=v0.1.1 -t restorewitness:v0.1.1 .
+docker build --build-arg VERSION=v0.2.0 -t restorewitness:v0.2.0 .
 ```
 
 The image is distroless and runs as UID 65532. The `deploy/` manifests expect `ghcr.io/saipisey2/restorewitness:v0.2.0`.
@@ -237,7 +237,7 @@ Sends one GET to a Ready pod that matches the selector and checks the status and
 
 `path` defaults to `/` and must not contain `?` or `#` (query strings are not supported). `scheme` defaults to `http` and `expect.status` to 200. `scheme` is `http` or `https`. With `https` the certificate is not verified, because the forwarded address is `127.0.0.1` and never matches it. The request times out after 5 seconds and redirects are not followed. The body is read up to 1 MiB and the report keeps the first 4096 bytes in `stdout`. `bodyRegex` is a Go regular expression, unanchored. It is optional, but an `http` check counts as the drill's data check only when it is set, because a status code alone does not show that data came back. The report records `httpStatus`. With `redact: true` it keeps only the SHA-256 of the body.
 
-No Ready pod, a refused or reset connection, a timeout, or a wrong status or body is a failed attempt, and the check is retried until the drill timeout. A permission denial from the API server, an invalid request, or a missing port-forwarder is an ERROR. Like every check, an ERROR result is retried until the drill timeout.
+No Ready pod, a refused or reset connection, a timeout, or a wrong status or body is a failed attempt, and the check is retried until the drill timeout. A permission denial from the API server, an invalid request, a failure to open the local listening port, or a missing port-forwarder is an ERROR. Like every check, an ERROR result is retried until the drill timeout.
 
 ## Verdicts and exit codes
 
@@ -471,7 +471,7 @@ make e2e    # end-to-end test on kind
 
 Set `KEEP_CLUSTER=1` to keep the cluster, or `FRESH=1` to recreate it.
 
-`make dist VERSION=v0.1.1` builds the release tarballs and `SHA256SUMS` in `dist/`.
+`make dist VERSION=v0.2.0` builds the release tarballs and `SHA256SUMS` in `dist/`.
 
 ## Limitations
 

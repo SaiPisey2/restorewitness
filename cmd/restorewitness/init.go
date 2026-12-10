@@ -20,6 +20,12 @@ var initClient = func(kubeconfig, kctx string) (kubernetes.Interface, error) {
 	return c.Kube, nil
 }
 
+// initWrite writes the drill file; tests replace it to simulate a failed write.
+var initWrite = func(f *os.File, b []byte) error {
+	_, err := f.Write(b)
+	return err
+}
+
 func newInitCmd() *cobra.Command {
 	var ns, backup, schedule, outFile, kubeconfig, kctx string
 	cmd := &cobra.Command{
@@ -55,9 +61,13 @@ func newInitCmd() *cobra.Command {
 			if err != nil {
 				return &exitError{code: 3, msg: fmt.Sprintf("write %s: %v", outFile, err)}
 			}
-			defer f.Close()
-			if _, err := f.Write(data); err != nil {
-				return &exitError{code: 2, msg: err.Error()}
+			err = initWrite(f, data)
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+			if err != nil {
+				_ = os.Remove(outFile) // a partial drill file must not be mistaken for a complete one
+				return &exitError{code: 2, msg: fmt.Sprintf("write %s: %v", outFile, err)}
 			}
 			return nil
 		},
