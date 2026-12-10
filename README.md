@@ -28,7 +28,7 @@ flowchart TD
 With Go:
 
 ```sh
-go install github.com/SaiPisey2/restorewitness/cmd/restorewitness@v0.1.0
+go install github.com/SaiPisey2/restorewitness/cmd/restorewitness@v0.1.1
 ```
 
 Release binaries for linux and darwin on amd64 and arm64 are attached to each GitHub release, with a `SHA256SUMS` file. Each tarball holds the binary, `LICENSE` and `README.md`.
@@ -36,18 +36,18 @@ Release binaries for linux and darwin on amd64 and arm64 are attached to each Gi
 Pull the container image:
 
 ```sh
-docker pull ghcr.io/saipisey2/restorewitness:v0.1.0
+docker pull ghcr.io/saipisey2/restorewitness:v0.1.1
 ```
 
 Or build it yourself:
 
 ```sh
-docker build --build-arg VERSION=v0.1.0 -t restorewitness:v0.1.0 .
+docker build --build-arg VERSION=v0.1.1 -t restorewitness:v0.1.1 .
 ```
 
-The image is distroless and runs as UID 65532. The `deploy/` manifests expect `ghcr.io/saipisey2/restorewitness:v0.1.0`.
+The image is distroless and runs as UID 65532. The `deploy/` manifests expect `ghcr.io/saipisey2/restorewitness:v0.1.1`.
 
-To use it as a kubectl plugin, name the binary `kubectl-restorewitness` and put it on your `PATH`. Then run `kubectl restorewitness drill ...`. A krew manifest template is in `plugins/restorewitness.yaml`. It is not in the krew index.
+To use it as a kubectl plugin, install the krew manifest: `kubectl krew install --manifest-url https://raw.githubusercontent.com/SaiPisey2/restorewitness/main/plugins/restore-drill.yaml`. Then run `kubectl restore-drill drill ...`. The plugin is not in the krew index yet. Without krew, name the binary `kubectl-restore_drill` and put it on your `PATH`.
 
 ## Quickstart
 
@@ -346,7 +346,7 @@ make e2e    # end-to-end test on kind
 
 Set `KEEP_CLUSTER=1` to keep the cluster, or `FRESH=1` to recreate it.
 
-`make dist VERSION=v0.1.0` builds the release tarballs and `SHA256SUMS` in `dist/`.
+`make dist VERSION=v0.1.1` builds the release tarballs and `SHA256SUMS` in `dist/`.
 
 ## Limitations
 

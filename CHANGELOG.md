@@ -3,9 +3,11 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.1.1] - 2026-12-10
 
 ### Added
+- Help and usage text show `kubectl restore-drill` when the binary runs as a kubectl plugin.
+- A krew manifest, `plugins/restore-drill.yaml`, so the tool installs as `kubectl restore-drill`.
 - An e2e drill that runs as the `restorewitness` ServiceAccount, using a token-only kubeconfig, to prove the shipped RBAC and guard policies allow a legitimate drill, and that a drill with a `zz-` prefix is denied.
 - A GitHub Actions workflow, `image.yml`, that builds a multi-arch (amd64 and arm64) container image on `v*` tags, or by manual dispatch, and pushes it to `ghcr.io/saipisey2/restorewitness` as the version tag and `latest`.
 

@@ -1,8 +1,8 @@
-# krew plugin manifest template for v0.1.0. Not submitted to krew-index.
+# krew plugin manifest. Not submitted to krew-index.
 apiVersion: krew.googlecontainertools.github.com/v1alpha2
 kind: Plugin
 metadata:
-  name: restorewitness
+  name: restore-drill
 spec:
   version: v0.1.0
   homepage: https://github.com/SaiPisey2/restorewitness

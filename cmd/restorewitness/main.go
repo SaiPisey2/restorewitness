@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"runtime/debug"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -33,9 +34,20 @@ type exitError struct {
 
 func (e *exitError) Error() string { return e.msg }
 
+// commandName is the name shown in help: "kubectl <plugin>" when run as a kubectl plugin.
+func commandName(argv0 string) string {
+	base := argv0[strings.LastIndexAny(argv0, `/\`)+1:]
+	base = strings.TrimSuffix(base, ".exe")
+	if plugin, ok := strings.CutPrefix(base, "kubectl-"); ok && plugin != "" {
+		return "kubectl " + strings.ReplaceAll(plugin, "_", "-")
+	}
+	return "restorewitness"
+}
+
 func newRootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "restorewitness",
+		Annotations:   map[string]string{cobra.CommandDisplayNameAnnotation: commandName(os.Args[0])},
 		Short:         "Run Velero restore drills and write signed evidence",
 		SilenceUsage:  true,
 		SilenceErrors: true,

@@ -30,7 +30,7 @@ spec:
               type: RuntimeDefault
           initContainers:
             - name: sweep
-              image: ghcr.io/saipisey2/restorewitness:v0.1.0
+              image: ghcr.io/saipisey2/restorewitness:v0.1.1
               args: ["sweep", "--older-than", "6h"]
               imagePullPolicy: IfNotPresent
               resources:
@@ -45,7 +45,7 @@ spec:
                 - {name: tmp, mountPath: /tmp}
           containers:
             - name: drill
-              image: ghcr.io/saipisey2/restorewitness:v0.1.0
+              image: ghcr.io/saipisey2/restorewitness:v0.1.1
               args: ["drill", "-f", "/config/drill.yaml", "--key", "/keys/rw.key", "--out", "/evidence"]
               imagePullPolicy: IfNotPresent
               resources:

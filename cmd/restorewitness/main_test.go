@@ -56,3 +56,19 @@ func TestMCPRequiresRuns(t *testing.T) {
 		t.Fatalf("code=%d stderr=%s", code, errb.String())
 	}
 }
+
+func TestCommandName(t *testing.T) {
+	cases := map[string]string{
+		"restorewitness":                    "restorewitness",
+		"/usr/local/bin/restorewitness":     "restorewitness",
+		"/k/bin/kubectl-restore_drill":      "kubectl restore-drill",
+		"kubectl-restorewitness":            "kubectl restorewitness",
+		`C:\krew\kubectl-restore_drill.exe`: "kubectl restore-drill",
+		"":                                  "restorewitness",
+	}
+	for in, want := range cases {
+		if got := commandName(in); got != want {
+			t.Errorf("commandName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
