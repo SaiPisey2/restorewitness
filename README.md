@@ -214,7 +214,7 @@ Sends one GET to a Ready pod that matches the selector and checks the status and
 
 `path` defaults to `/`, `scheme` to `http` and `expect.status` to 200. `scheme` is `http` or `https`. With `https` the certificate is not verified, because the forwarded address is `127.0.0.1` and never matches it. The request times out after 5 seconds and redirects are not followed. The body is read up to 1 MiB and the report keeps the first 4096 bytes in `stdout`. `bodyRegex` is optional, a Go regular expression, unanchored. The report records `httpStatus`. With `redact: true` it keeps only the SHA-256 of the body.
 
-No Ready pod, a refused or reset connection, a timeout, or a wrong status or body is a failed attempt, and the check is retried until the drill timeout. A permission denial from the API server, an invalid request, or a missing port-forwarder is an ERROR.
+No Ready pod, a refused or reset connection, a timeout, or a wrong status or body is a failed attempt, and the check is retried until the drill timeout. A permission denial from the API server, an invalid request, or a missing port-forwarder is an ERROR. Like every check, an ERROR result is retried until the drill timeout.
 
 ## Verdicts and exit codes
 
@@ -294,7 +294,7 @@ A restore drill is a write operation on your cluster, so the tool is built to st
 - **Guard policies.** `deploy/guard-policy.yaml` has five ValidatingAdmissionPolicies. They apply only to requests from the `restorewitness/restorewitness` ServiceAccount, deny the request (`validationActions: Deny`) and fail closed (`failurePolicy: Fail`). They assume the default `rw-` prefix.
   - `restorewitness-sandbox-only`: namespace create and delete are denied unless the name starts with `rw-` and the namespace carries `restorewitness.dev/sandbox=true`.
   - `restorewitness-exec-sandbox-only`: `pods/exec` is denied unless the namespace starts with `rw-` and carries `restorewitness.dev/sandbox=true`.
-- `restorewitness-portforward-sandbox-only`: `pods/portforward` is denied unless the namespace starts with `rw-` and carries `restorewitness.dev/sandbox=true`.
+  - `restorewitness-portforward-sandbox-only`: `pods/portforward` is denied unless the namespace starts with `rw-` and carries `restorewitness.dev/sandbox=true`.
   - `restorewitness-restore-sandbox-only`: Velero Restore create is denied unless the Restore carries `restorewitness.dev/sandbox=true` and a non-empty `restorewitness.dev/run` label, sets `includeClusterResources: false`, lists `includedNamespaces`, maps every one of them in `namespaceMapping`, and every mapping target starts with `rw-`. It does not check `backupName` or `excludedResources`.
   - `restorewitness-netpol-sandbox-only`: NetworkPolicy create is denied unless the namespace starts with `rw-` and carries `restorewitness.dev/sandbox=true`.
 
