@@ -29,6 +29,7 @@ type CheckResult struct {
 	StdoutSHA256    string  `json:"stdoutSha256,omitempty"`
 	Stderr          string  `json:"stderr,omitempty"`
 	ExitCode        *int    `json:"exitCode,omitempty"`
+	HTTPStatus      *int    `json:"httpStatus,omitempty"`
 	Attempts        int     `json:"attempts"`
 	DurationSeconds float64 `json:"durationSeconds"`
 }

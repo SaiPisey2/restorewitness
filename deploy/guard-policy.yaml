@@ -67,6 +67,37 @@ spec:
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
+  name: restorewitness-portforward-sandbox-only
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CONNECT"]
+        resources: ["pods/portforward"]
+  matchConditions:
+    - name: restorewitness-only
+      expression: "request.userInfo.username == 'system:serviceaccount:restorewitness:restorewitness'"
+  validations:
+    - expression: >-
+        request.namespace.startsWith('rw-') &&
+        has(namespaceObject.metadata.labels) &&
+        'restorewitness.dev/sandbox' in namespaceObject.metadata.labels &&
+        namespaceObject.metadata.labels['restorewitness.dev/sandbox'] == 'true'
+      message: "restorewitness may only port-forward into rw- namespaces labelled restorewitness.dev/sandbox=true"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: restorewitness-portforward-sandbox-only
+spec:
+  policyName: restorewitness-portforward-sandbox-only
+  validationActions: ["Deny"]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
   name: restorewitness-restore-sandbox-only
 spec:
   failurePolicy: Fail

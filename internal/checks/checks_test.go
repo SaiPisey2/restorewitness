@@ -2,11 +2,17 @@ package checks
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -208,5 +214,223 @@ func TestRunWithRetryDeadline(t *testing.T) {
 	r, attempts := RunWithRetry(context.Background(), env, podsCheck(1), time.Now().Add(50*time.Millisecond), 10*time.Millisecond)
 	if r.Status != StatusFail || attempts < 1 || time.Since(start) > 2*time.Second {
 		t.Fatalf("got %+v attempts=%d", r, attempts)
+	}
+}
+
+// fakeForward hands out a local address (an httptest server's by default) and counts closes.
+type fakeForward struct {
+	addr          string
+	err           error
+	calls, closes int
+	gotNS, gotPod string
+	gotPort       int
+}
+
+func (f *fakeForward) Forward(_ context.Context, ns, pod string, port int) (string, func(), error) {
+	f.calls++
+	f.gotNS, f.gotPod, f.gotPort = ns, pod, port
+	if f.err != nil {
+		return "", nil, f.err
+	}
+	return f.addr, func() { f.closes++ }, nil
+}
+
+func serverForward(srv *httptest.Server) *fakeForward {
+	return &fakeForward{addr: strings.TrimPrefix(strings.TrimPrefix(srv.URL, "http://"), "https://")}
+}
+
+func httpEnv(f Forwarder) Env {
+	env := readyEnv(nil)
+	env.Forward = f
+	return env
+}
+
+func httpCheck(status int, re string, redact bool) config.Check {
+	return config.Check{Name: "h", HTTP: &config.HTTP{
+		Namespace: "prod", Selector: "app=db", Port: 8080, Path: "/healthz", Scheme: "http",
+		Expect: config.HTTPExpect{Status: status, BodyRegex: re}, Redact: redact}}
+}
+
+func okServer(body string, code int) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/healthz" || r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusTeapot)
+			return
+		}
+		w.WriteHeader(code)
+		fmt.Fprint(w, body)
+	}))
+}
+
+func TestHTTPPass(t *testing.T) {
+	srv := okServer("ok build=7", 200)
+	defer srv.Close()
+	f := serverForward(srv)
+	r := Run(context.Background(), httpEnv(f), httpCheck(200, `build=\d+`, false))
+	if r.Status != StatusPass || r.Stdout != "ok build=7" || r.HTTPStatus == nil || *r.HTTPStatus != 200 || r.StdoutSHA256 == "" {
+		t.Fatalf("got %+v", r)
+	}
+	if f.gotNS != "rw-prod" || f.gotPod != "a" || f.gotPort != 8080 {
+		t.Fatalf("forwarded to %s/%s:%d", f.gotNS, f.gotPod, f.gotPort)
+	}
+}
+
+func TestHTTPStatusMismatch(t *testing.T) {
+	srv := okServer("boom", 500)
+	defer srv.Close()
+	r := Run(context.Background(), httpEnv(serverForward(srv)), httpCheck(200, "", false))
+	if r.Status != StatusFail || !strings.Contains(r.Message, "status 500, want 200") || r.HTTPStatus == nil || *r.HTTPStatus != 500 {
+		t.Fatalf("got %+v", r)
+	}
+}
+
+func TestHTTPBodyRegexMismatch(t *testing.T) {
+	srv := okServer("nope", 200)
+	defer srv.Close()
+	r := Run(context.Background(), httpEnv(serverForward(srv)), httpCheck(200, `^\d+$`, false))
+	if r.Status != StatusFail || !strings.Contains(r.Message, "body does not match") || r.HTTPStatus == nil || *r.HTTPStatus != 200 {
+		t.Fatalf("got %+v", r)
+	}
+}
+
+func TestHTTPNoReadyPod(t *testing.T) {
+	f := &fakeForward{addr: "127.0.0.1:1"}
+	env := newEnv(nil, pod("rw-prod", "c", false, app))
+	env.Forward = f
+	r := Run(context.Background(), env, httpCheck(200, "", false))
+	if r.Status != StatusFail || r.Message != "no ready pod for selector app=db" || f.calls != 0 {
+		t.Fatalf("got %+v calls=%d", r, f.calls)
+	}
+}
+
+// closedAddr returns a loopback address nothing listens on.
+func closedAddr(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := l.Addr().String()
+	l.Close()
+	return a
+}
+
+func TestHTTPConnRefusedFails(t *testing.T) {
+	f := &fakeForward{addr: closedAddr(t)}
+	r := Run(context.Background(), httpEnv(f), httpCheck(200, "", false))
+	if r.Status != StatusFail || r.HTTPStatus != nil || !strings.Contains(r.Message, "connect") {
+		t.Fatalf("got %+v", r)
+	}
+	if f.closes != 1 {
+		t.Fatalf("closes = %d", f.closes)
+	}
+}
+
+func TestHTTPForwarderClosed(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		code int
+		chk  config.Check
+		conn bool
+	}{
+		{"pass", "ok", 200, httpCheck(200, "ok", false), true},
+		{"status mismatch", "ok", 503, httpCheck(200, "", false), true},
+		{"regex mismatch", "ok", 200, httpCheck(200, "zzz", false), true},
+		{"refused", "", 0, httpCheck(200, "", false), false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := &fakeForward{addr: closedAddr(t)}
+			if c.conn {
+				srv := okServer(c.body, c.code)
+				defer srv.Close()
+				f = serverForward(srv)
+			}
+			Run(context.Background(), httpEnv(f), c.chk)
+			if f.calls != 1 || f.closes != 1 {
+				t.Fatalf("calls=%d closes=%d", f.calls, f.closes)
+			}
+		})
+	}
+}
+
+func TestHTTPRedact(t *testing.T) {
+	srv := okServer("secret", 200)
+	defer srv.Close()
+	r := Run(context.Background(), httpEnv(serverForward(srv)), httpCheck(200, "secret", true))
+	const sum = "2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b"
+	if r.Status != StatusPass || r.Stdout != "" || r.StdoutSHA256 != sum || r.HTTPStatus == nil {
+		t.Fatalf("got %+v", r)
+	}
+}
+
+func TestHTTPTruncatesBody(t *testing.T) {
+	srv := okServer(strings.Repeat("x", 5000), 200)
+	defer srv.Close()
+	r := Run(context.Background(), httpEnv(serverForward(srv)), httpCheck(200, "", false))
+	if r.Status != StatusPass || r.Stdout != strings.Repeat("x", 4096)+"…[truncated]" {
+		t.Fatalf("status %s stdout len %d", r.Status, len(r.Stdout))
+	}
+}
+
+func TestHTTPUsesSandboxNamespace(t *testing.T) {
+	f := &fakeForward{addr: "127.0.0.1:1"}
+	env := newEnv(nil, pod("prod", "a", true, app))
+	env.Forward = f
+	if r := Run(context.Background(), env, httpCheck(200, "", false)); r.Status != StatusFail || f.calls != 0 {
+		t.Fatalf("source ns pod must not count: %+v calls=%d", r, f.calls)
+	}
+	c := httpCheck(200, "", false)
+	c.HTTP.Namespace = "unmapped"
+	if r := Run(context.Background(), env, c); r.Status != StatusError || f.calls != 0 {
+		t.Fatalf("unmapped ns must error: %+v", r)
+	}
+}
+
+func TestHTTPRedirectNotFollowed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/elsewhere", http.StatusFound)
+	}))
+	defer srv.Close()
+	r := Run(context.Background(), httpEnv(serverForward(srv)), httpCheck(302, "", false))
+	if r.Status != StatusPass || *r.HTTPStatus != 302 {
+		t.Fatalf("got %+v", r)
+	}
+	if r := Run(context.Background(), httpEnv(serverForward(srv)), httpCheck(200, "", false)); r.Status != StatusFail {
+		t.Fatalf("redirect must not be followed: %+v", r)
+	}
+}
+
+func TestHTTPSSkipsVerify(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "secure") }))
+	defer srv.Close()
+	c := httpCheck(200, "secure", false)
+	c.HTTP.Scheme = "https"
+	if r := Run(context.Background(), httpEnv(serverForward(srv)), c); r.Status != StatusPass {
+		t.Fatalf("got %+v", r)
+	}
+}
+
+func TestHTTPErrorClasses(t *testing.T) {
+	forbidden := apierrors.NewForbidden(corev1.Resource("pods/portforward"), "a", errors.New("denied"))
+	invalid := apierrors.NewInvalid(corev1.SchemeGroupVersion.WithKind("Pod").GroupKind(), "a", nil)
+	rows := []struct {
+		name string
+		env  func() Env
+		want Status
+	}{
+		{"nil forwarder", func() Env { return httpEnv(nil) }, StatusError},
+		{"forbidden", func() Env { return httpEnv(&fakeForward{err: forbidden}) }, StatusError},
+		{"setup error", func() Env { return httpEnv(&fakeForward{err: &forwardSetupError{errors.New("no transport")}}) }, StatusError},
+		{"dial failure", func() Env { return httpEnv(&fakeForward{err: errors.New("lost connection to pod")}) }, StatusFail},
+		{"invalid", func() Env { return httpEnv(&fakeForward{err: invalid}) }, StatusError},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			if got := Run(context.Background(), r.env(), httpCheck(200, "", false)); got.Status != r.want {
+				t.Fatalf("got %+v, want %s", got, r.want)
+			}
+		})
 	}
 }

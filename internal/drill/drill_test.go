@@ -702,3 +702,35 @@ func TestRunCreateRestoreRejectedNotTouched(t *testing.T) {
 		})
 	}
 }
+
+type httpForward struct{ addr string }
+
+func (f httpForward) Forward(context.Context, string, string, int) (string, func(), error) {
+	return f.addr, func() {}, nil
+}
+
+func TestRunHTTPCheckRecordsStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "ok") }))
+	defer srv.Close()
+	d := loadDrill(t, "15m")
+	d.Spec.Checks = append(d.Spec.Checks, config.Check{Name: "api", HTTP: &config.HTTP{
+		Namespace: "orders", Selector: "app=db", Port: 80, Path: "/", Scheme: "http", Expect: config.HTTPExpect{Status: 200}}})
+	e := newEnv(t, "Completed", backupObj("nightly-1", time.Now().Add(-time.Hour)))
+	deps := e.deps()
+	deps.Forward = httpForward{strings.TrimPrefix(srv.URL, "http://")}
+	r, dir, err := Run(context.Background(), d, deps, e.opts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Verdict != report.Pass || len(r.Checks) != 3 {
+		t.Fatalf("verdict %s reasons %q checks %+v", r.Verdict, r.Reasons, r.Checks)
+	}
+	c := r.Checks[2]
+	if c.Type != "http" || c.HTTPStatus == nil || *c.HTTPStatus != 200 || c.Stdout != "ok" {
+		t.Fatalf("http check %+v", c)
+	}
+	js, _ := os.ReadFile(filepath.Join(dir, "report.json"))
+	if !bytes.Contains(js, []byte(`"httpStatus": 200`)) && !bytes.Contains(js, []byte(`"httpStatus":200`)) {
+		t.Fatalf("report.json lacks httpStatus: %s", js)
+	}
+}

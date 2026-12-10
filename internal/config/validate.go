@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"regexp"
+	"strings"
 
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -90,15 +91,15 @@ func Validate(d *Drill) error {
 		return verr("spec.checks", "must not be empty")
 	}
 	names := map[string]bool{}
-	hasExec := false
+	hasData := false
 	for i := range s.Checks {
 		if err := validateCheck(i, &s.Checks[i], inNS, names); err != nil {
 			return err
 		}
-		hasExec = hasExec || s.Checks[i].Exec != nil
+		hasData = hasData || s.Checks[i].Exec != nil || s.Checks[i].HTTP != nil
 	}
-	if !hasExec {
-		return verr("spec.checks", "at least one exec (data) check is required")
+	if !hasData {
+		return verr("spec.checks", "at least one exec or http (data) check is required")
 	}
 	return nil
 }
@@ -114,13 +115,13 @@ func validateCheck(i int, c *Check, inNS, names map[string]bool) error {
 	names[c.Name] = true
 
 	n := 0
-	for _, set := range []bool{c.PodsReady != nil, c.ResourceExists != nil, c.Exec != nil} {
+	for _, set := range []bool{c.PodsReady != nil, c.ResourceExists != nil, c.Exec != nil, c.HTTP != nil} {
 		if set {
 			n++
 		}
 	}
 	if n != 1 {
-		return verr(p, "exactly one of podsReady, resourceExists or exec must be set (got %d)", n)
+		return verr(p, "exactly one of podsReady, resourceExists, exec or http must be set (got %d)", n)
 	}
 
 	switch {
@@ -161,6 +162,29 @@ func validateCheck(i int, c *Check, inNS, names map[string]bool) error {
 		if e.Expect.StdoutRegex != "" {
 			if _, err := regexp.Compile(e.Expect.StdoutRegex); err != nil {
 				return verr(q+".expect.stdoutRegex", "does not compile: %v", err)
+			}
+		}
+	case c.HTTP != nil:
+		q := p + ".http"
+		h := c.HTTP
+		if err := checkNS(q, h.Namespace, inNS); err != nil {
+			return err
+		}
+		if err := checkSelector(q, h.Selector); err != nil {
+			return err
+		}
+		if h.Port < 1 || h.Port > 65535 {
+			return verr(q+".port", "must be between 1 and 65535")
+		}
+		if h.Scheme != "http" && h.Scheme != "https" {
+			return verr(q+".scheme", "must be http or https")
+		}
+		if !strings.HasPrefix(h.Path, "/") {
+			return verr(q+".path", "must start with /")
+		}
+		if h.Expect.BodyRegex != "" {
+			if _, err := regexp.Compile(h.Expect.BodyRegex); err != nil {
+				return verr(q+".expect.bodyRegex", "does not compile: %v", err)
 			}
 		}
 	}

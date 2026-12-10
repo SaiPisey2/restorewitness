@@ -30,11 +30,17 @@ type Result struct {
 	StdoutSHA256 string
 	Stderr       string
 	ExitCode     *int
+	HTTPStatus   *int
 }
 
 // Executor runs a command in a pod container.
 type Executor interface {
 	Exec(ctx context.Context, ns, pod, container string, cmd []string) (stdout, stderr []byte, exitCode int, err error)
+}
+
+// Forwarder opens a local port-forward to a pod port; closeFn must be called once to release it.
+type Forwarder interface {
+	Forward(ctx context.Context, ns, pod string, port int) (localAddr string, closeFn func(), err error)
 }
 
 // Env carries the clients and the source-to-sandbox namespace mapping.
@@ -43,6 +49,7 @@ type Env struct {
 	Dynamic dynamic.Interface
 	Mapper  meta.RESTMapper
 	Exec    Executor
+	Forward Forwarder
 	Mapping map[string]string
 }
 
@@ -55,6 +62,8 @@ func Run(ctx context.Context, env Env, c config.Check) Result {
 		return runResourceExists(ctx, env, c.ResourceExists)
 	case "exec":
 		return runExec(ctx, env, c.Exec)
+	case "http":
+		return runHTTP(ctx, env, c.HTTP)
 	}
 	return errResult("check %q has no single valid type", c.Name)
 }

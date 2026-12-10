@@ -46,6 +46,7 @@ type Deps struct {
 	Dynamic dynamic.Interface
 	Mapper  meta.RESTMapper
 	Exec    checks.Executor
+	Forward checks.Forwarder
 	Server  string
 }
 
@@ -295,7 +296,7 @@ func (s *runner) execute(ctx context.Context) {
 }
 
 func (s *runner) runChecks(ctx, dctx context.Context, start, deadline time.Time) {
-	env := checks.Env{Kube: s.deps.Kube, Dynamic: s.deps.Dynamic, Mapper: s.deps.Mapper, Exec: s.deps.Exec, Mapping: s.mapping}
+	env := checks.Env{Kube: s.deps.Kube, Dynamic: s.deps.Dynamic, Mapper: s.deps.Mapper, Exec: s.deps.Exec, Forward: s.deps.Forward, Mapping: s.mapping}
 	all := true
 	var lastPass time.Time
 	for i, c := range s.d.Spec.Checks {
@@ -315,6 +316,7 @@ func (s *runner) runChecks(ctx, dctx context.Context, start, deadline time.Time)
 			StdoutSHA256:    res.StdoutSHA256,
 			Stderr:          res.Stderr,
 			ExitCode:        res.ExitCode,
+			HTTPStatus:      res.HTTPStatus,
 			Attempts:        attempts,
 			DurationSeconds: time.Since(t0).Seconds(),
 		}

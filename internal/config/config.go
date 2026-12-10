@@ -17,6 +17,9 @@ const (
 	DefaultPrefix          = "rw-"
 	DefaultNetworkPolicy   = "deny-all"
 	DefaultPodsReadyMin    = 1
+	DefaultHTTPPath        = "/"
+	DefaultHTTPScheme      = "http"
+	DefaultHTTPStatus      = 200
 )
 
 // Drill is a restore drill definition.
@@ -85,6 +88,24 @@ type Check struct {
 	PodsReady      *PodsReady      `json:"podsReady,omitempty"`
 	ResourceExists *ResourceExists `json:"resourceExists,omitempty"`
 	Exec           *Exec           `json:"exec,omitempty"`
+	HTTP           *HTTP           `json:"http,omitempty"`
+}
+
+// HTTP sends one GET to a matching pod through a port-forward and checks the response.
+type HTTP struct {
+	Namespace string     `json:"namespace"`
+	Selector  string     `json:"selector"`
+	Port      int        `json:"port"`
+	Path      string     `json:"path,omitempty"`
+	Scheme    string     `json:"scheme,omitempty"`
+	Expect    HTTPExpect `json:"expect"`
+	Redact    bool       `json:"redact"`
+}
+
+// HTTPExpect is the expected HTTP response.
+type HTTPExpect struct {
+	Status    int    `json:"status,omitempty"`
+	BodyRegex string `json:"bodyRegex,omitempty"`
 }
 
 // PodsReady asserts enough Ready pods match a selector.
@@ -118,7 +139,7 @@ type ExecExpect struct {
 	StdoutRegex string `json:"stdoutRegex,omitempty"`
 }
 
-// Type returns podsReady, resourceExists, exec, or "" when no (or more than one) type is set.
+// Type returns podsReady, resourceExists, exec, http, or "" when no (or more than one) type is set.
 func (c Check) Type() string {
 	var t []string
 	if c.PodsReady != nil {
@@ -129,6 +150,9 @@ func (c Check) Type() string {
 	}
 	if c.Exec != nil {
 		t = append(t, "exec")
+	}
+	if c.HTTP != nil {
+		t = append(t, "http")
 	}
 	if len(t) != 1 {
 		return ""
@@ -171,6 +195,17 @@ func applyDefaults(d *Drill) {
 	for i := range d.Spec.Checks {
 		if p := d.Spec.Checks[i].PodsReady; p != nil && p.Min == 0 {
 			p.Min = DefaultPodsReadyMin
+		}
+		if h := d.Spec.Checks[i].HTTP; h != nil {
+			if h.Path == "" {
+				h.Path = DefaultHTTPPath
+			}
+			if h.Scheme == "" {
+				h.Scheme = DefaultHTTPScheme
+			}
+			if h.Expect.Status == 0 {
+				h.Expect.Status = DefaultHTTPStatus
+			}
 		}
 	}
 }

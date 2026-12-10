@@ -152,7 +152,7 @@ Unknown fields are rejected. A bad file exits with code 3.
 | `spec.restore.excludedResources` | none | Extra resources to exclude, added to the default list (see the safety model). |
 | `spec.objectives.rto` | required | Recovery time objective, for example `30m`. Must be above zero. |
 | `spec.objectives.rpo` | required | Recovery point objective, for example `24h`. The age of the backup is compared with it. |
-| `spec.checks` | required | One or more checks. Names must be unique. At least one must be an `exec` check, run against the restored pods; otherwise the file is rejected. |
+| `spec.checks` | required | One or more checks. Names must be unique. At least one must be an `exec` or `http` check, run against the restored pods; otherwise the file is rejected. |
 | `spec.compliance` | none | Free-text control tags copied into the report, for example `SOC2:A1.3`. |
 
 Every check namespace must be one of `spec.namespaces`. Use the source name. restorewitness runs the check in the matching sandbox.
@@ -195,6 +195,26 @@ Runs a command in a pod that matches the selector and checks the exit code and s
 ```
 
 `container` is optional. `expect.exitCode` defaults to 0. `stdoutRegex` is optional. If set, stdout must match it (Go regular expression, unanchored, so add `^` and `$` to anchor it). With `redact: true` the report keeps only the SHA-256 of stdout and drops the stdout and stderr text. Use it when the output is sensitive.
+
+### http
+
+Sends one GET to a Ready pod that matches the selector and checks the status and body. The request goes through an API-server port-forward, so the deny-all NetworkPolicy stays in place and no Service is needed.
+
+```yaml
+- name: api-health
+  http:
+    namespace: orders
+    selector: "app=api"
+    port: 8080
+    path: /healthz
+    scheme: http
+    expect: {status: 200, bodyRegex: "\"ok\""}
+    redact: false
+```
+
+`path` defaults to `/`, `scheme` to `http` and `expect.status` to 200. `scheme` is `http` or `https`. With `https` the certificate is not verified, because the forwarded address is `127.0.0.1` and never matches it. The request times out after 5 seconds and redirects are not followed. The body is read up to 1 MiB and the report keeps the first 4096 bytes in `stdout`. `bodyRegex` is optional, a Go regular expression, unanchored. The report records `httpStatus`. With `redact: true` it keeps only the SHA-256 of the body.
+
+No Ready pod, a refused or reset connection, a timeout, or a wrong status or body is a failed attempt, and the check is retried until the drill timeout. A permission denial from the API server, an invalid request, or a missing port-forwarder is an ERROR.
 
 ## Verdicts and exit codes
 
@@ -267,18 +287,19 @@ A restore drill is a write operation on your cluster, so the tool is built to st
 - **Label-gated sandboxes.** Sandbox namespaces are named `<prefix><source>-<runID>` and labelled `restorewitness.dev/sandbox=true`, `restorewitness.dev/run=<runID>` and `restorewitness.dev/drill=<name>`. Cleanup and sweep act only on namespaces that carry these labels.
 - **Safety gate.** Before anything is created, every sandbox name must start with the prefix, must differ from every source namespace, and must not already exist. Otherwise the drill stops with an ERROR.
 - **Source namespaces are not touched.** The Restore uses `namespaceMapping` into the sandboxes and `includeClusterResources: false`. The only object written outside a sandbox is one labelled Velero `Restore` in the Velero namespace.
-- **Excluded resources.** These are never restored into a sandbox, because they could widen network access or act outside the cluster: `networkpolicies.networking.k8s.io`, `ingresses.networking.k8s.io`, `ingresses.extensions`, `services`, `cronjobs.batch`, `jobs.batch`, `httproutes.gateway.networking.k8s.io`, `gateways.gateway.networking.k8s.io`, `certificates.cert-manager.io`, `issuers.cert-manager.io`, `orders.acme.cert-manager.io`, `challenges.acme.cert-manager.io`. Add more with `spec.restore.excludedResources`. Checks use `exec`, which needs no Service.
+- **Excluded resources.** These are never restored into a sandbox, because they could widen network access or act outside the cluster: `networkpolicies.networking.k8s.io`, `ingresses.networking.k8s.io`, `ingresses.extensions`, `services`, `cronjobs.batch`, `jobs.batch`, `httproutes.gateway.networking.k8s.io`, `gateways.gateway.networking.k8s.io`, `certificates.cert-manager.io`, `issuers.cert-manager.io`, `orders.acme.cert-manager.io`, `challenges.acme.cert-manager.io`. Add more with `spec.restore.excludedResources`. Checks use `exec` or a port-forward, which need no Service.
 - **Deny-all NetworkPolicy.** Each sandbox gets a `rw-deny-all` policy (ingress and egress) unless you set `networkPolicy: none`. It only works if your CNI enforces NetworkPolicy. The e2e test confirms egress is blocked on kind.
 - **Cleanup waits for the Restore.** On exit, including Ctrl-C and SIGTERM, the drill waits up to 3 minutes for a running Restore to finish before it deletes the sandboxes and the Restore. This avoids deleting namespaces while Velero is still writing into them. A second Ctrl-C does not abort cleanup.
 - **Sweep.** If the process is killed, run `restorewitness sweep`. It deletes labelled sandbox namespaces and labelled Restores older than `--older-than` (default 6h) in `--velero-namespace` (default `velero`). Use `--dry-run` to list them first. Namespaces that only match the `rw-` prefix but lack the labels are left alone. The CronJob runs sweep in an init container.
-- **Guard policies.** `deploy/guard-policy.yaml` has four ValidatingAdmissionPolicies. They apply only to requests from the `restorewitness/restorewitness` ServiceAccount, deny the request (`validationActions: Deny`) and fail closed (`failurePolicy: Fail`). They assume the default `rw-` prefix.
+- **Guard policies.** `deploy/guard-policy.yaml` has five ValidatingAdmissionPolicies. They apply only to requests from the `restorewitness/restorewitness` ServiceAccount, deny the request (`validationActions: Deny`) and fail closed (`failurePolicy: Fail`). They assume the default `rw-` prefix.
   - `restorewitness-sandbox-only`: namespace create and delete are denied unless the name starts with `rw-` and the namespace carries `restorewitness.dev/sandbox=true`.
   - `restorewitness-exec-sandbox-only`: `pods/exec` is denied unless the namespace starts with `rw-` and carries `restorewitness.dev/sandbox=true`.
+- `restorewitness-portforward-sandbox-only`: `pods/portforward` is denied unless the namespace starts with `rw-` and carries `restorewitness.dev/sandbox=true`.
   - `restorewitness-restore-sandbox-only`: Velero Restore create is denied unless the Restore carries `restorewitness.dev/sandbox=true` and a non-empty `restorewitness.dev/run` label, sets `includeClusterResources: false`, lists `includedNamespaces`, maps every one of them in `namespaceMapping`, and every mapping target starts with `rw-`. It does not check `backupName` or `excludedResources`.
   - `restorewitness-netpol-sandbox-only`: NetworkPolicy create is denied unless the namespace starts with `rw-` and carries `restorewitness.dev/sandbox=true`.
 
   Restore and NetworkPolicy delete, and reads, are not guarded by a policy; RBAC limits them. The policies need Kubernetes 1.30 or later, where ValidatingAdmissionPolicy is GA.
-- **Least-privilege RBAC.** `deploy/rbac.yaml` grants only what the drill uses: get and list on Backups; create, get, list and delete on Restores; get, list, create and delete on namespaces; create and get on NetworkPolicies; get and list on pods; create on `pods/exec`; and `get` on the kinds you check with `resourceExists`. Namespace and exec rights are cluster-wide, which is why the guard policies exist. Apply both.
+- **Least-privilege RBAC.** `deploy/rbac.yaml` grants only what the drill uses: get and list on Backups; create, get, list and delete on Restores; get, list, create and delete on namespaces; create and get on NetworkPolicies; get and list on pods; create on `pods/exec` and `pods/portforward`; and `get` on the kinds you check with `resourceExists`. Namespace, exec and port-forward rights are cluster-wide, which is why the guard policies exist. Apply both.
 
 ## Run in the cluster
 
@@ -340,7 +361,7 @@ make e2e    # end-to-end test on kind
 - a bundle with a changed file fails `verify` with exit 1;
 - sandbox namespaces and `rw-` Restores are gone after both drills, and the source namespace is unchanged (same UID and resourceVersion);
 - the restored pod cannot reach the network (deny-all is enforced);
-- the guard policies deny the ServiceAccount creating a namespace outside `rw-`, allow labelled `rw-` namespaces, deny exec outside `rw-` namespaces, deny a Restore without `namespaceMapping`, and deny a NetworkPolicy in a source namespace;
+- the guard policies deny the ServiceAccount creating a namespace outside `rw-`, allow labelled `rw-` namespaces, deny exec and port-forward outside `rw-` namespaces, deny a Restore without `namespaceMapping`, and deny a NetworkPolicy in a source namespace;
 - a pass drill run with a token-only kubeconfig for the `restorewitness` ServiceAccount succeeds, which proves the shipped RBAC and all four policies allow a legitimate drill, and a drill with `sandbox.prefix: zz-` is denied by the namespace guard;
 - `sweep` removes an orphaned labelled sandbox and leaves an unlabelled `rw-` namespace alone.
 
@@ -352,9 +373,9 @@ Set `KEEP_CLUSTER=1` to keep the cluster, or `FRESH=1` to recreate it.
 
 - Velero only. Other backup tools are not supported.
 - Only Velero file-system backup is exercised by the e2e test. Restores from CSI volume snapshots are untested.
-- Three check types: `podsReady`, `resourceExists` and `exec`. There is no HTTP check. Use `exec` with a command that talks to the app from inside the pod.
+- Four check types: `podsReady`, `resourceExists`, `exec` and `http`. The `http` check sends one GET and cannot set headers or a body. Use `exec` for anything else.
 - Velero file-system backup skips `hostPath` and `local` volumes, which includes local-path provisioner volumes. Data on those volumes is not in the backup, so a restore drill cannot prove it.
-- Services are not restored, so checks cannot go through a Service. Use `exec`.
+- Services are not restored, so checks cannot go through a Service. Use `exec` or `http`.
 - Checks that need network access will fail under deny-all. Set `networkPolicy: none` only if you accept that.
 - One Restore per drill, from one backup. Cluster-scoped resources are not restored.
 - The signature proves a bundle was not changed and which key signed it. It does not prove the drill ran honestly on a cluster you do not control. Pin the key and keep it where only the drill job can read it.

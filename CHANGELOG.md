@@ -3,6 +3,15 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-10
+
+### Added
+- An `http` check. It port-forwards to the first Ready pod that matches the selector, sends one GET (5 second timeout, redirects not followed) and checks the status and an optional body regex. The report records `httpStatus`, and `redact: true` keeps only the body SHA-256.
+- `pods/portforward` create in `deploy/rbac.yaml`, and a `restorewitness-portforward-sandbox-only` guard policy that limits port-forward to labelled `rw-` namespaces.
+
+### Changed
+- A drill now needs at least one `exec` or `http` check as its data check.
+
 ## [0.1.1] - 2026-12-10
 
 ### Added

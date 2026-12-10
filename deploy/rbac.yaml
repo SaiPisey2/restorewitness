@@ -30,6 +30,10 @@ rules:
   - apiGroups: [""]
     resources: ["pods/exec"]
     verbs: ["create"]
+  # Same for pods/portforward (http checks); see restorewitness-portforward-sandbox-only.
+  - apiGroups: [""]
+    resources: ["pods/portforward"]
+    verbs: ["create"]
   # Add the kinds you check with resourceExists here (get only).
   - apiGroups: [""]
     resources: ["configmaps", "persistentvolumeclaims"]

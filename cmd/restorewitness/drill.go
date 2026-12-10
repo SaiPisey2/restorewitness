@@ -31,6 +31,7 @@ var drillDeps = func(kubeconfig, kctx string) (drill.Deps, error) {
 		Dynamic: c.Dynamic,
 		Mapper:  c.Mapper,
 		Exec:    checks.NewSPDYExecutor(c.Config, c.Kube),
+		Forward: checks.NewSPDYForwarder(c.Config, c.Kube),
 		Server:  c.Config.Host,
 	}, nil
 }
