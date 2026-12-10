@@ -395,6 +395,10 @@ helm install restorewitness charts/restorewitness -n restorewitness \
 
 The Secret must exist before the first run, with the key file named `rw.key`. Each entry under `drills` becomes a file in a ConfigMap and the job runs `drill -f /config`. Rendering fails if `drills` is empty.
 
+Notification URLs are secrets. Store each in a Secret and set `notify.slackSecret` or `notify.webhookSecret`. Never pass them with `extraArgs`, which ends up in the CronJob spec.
+
+The evidence PVC the chart creates is annotated `helm.sh/resource-policy: keep`, so it and the signed bundles survive `helm uninstall`. Delete it by hand with `kubectl -n restorewitness delete pvc restorewitness-evidence` (the name is the release fullname plus `-evidence`).
+
 | Value | Default | Description |
 |---|---|---|
 | `drills` | `{}` | File name to drill file content. At least one is required. |
@@ -406,11 +410,11 @@ The Secret must exist before the first run, with the key file named `rw.key`. Ea
 | `pushgateway.url` | `""` | Push metrics here. |
 | `notify.on` | `fail` | `fail` or `always`. |
 | `notify.slackSecret`, `notify.webhookSecret` | unset | Secret `name` and `key` for the notification URLs. |
-| `guardPolicies.enabled` | `true` | Render the five guard policies. |
+| `guardPolicies.enabled` | `true` | Render the five guard policies. Disabling removes the sandbox fence; do it only on clusters older than 1.30 with equivalent controls. |
 
-The guard policies match the ServiceAccount `system:serviceaccount:<namespace>:<release>-restorewitness`, so they follow the release name and namespace. All values are in `charts/restorewitness/README.md`.
+The guard policies match the ServiceAccount `system:serviceaccount:<namespace>:<name>`, where the name is `serviceAccount.name` or the release fullname, so they follow the release name and namespace. All values are in `charts/restorewitness/README.md`.
 
-`deploy/monitoring/` has a PrometheusRule (failed drill, stale drill, RTO exceeded, RPO exceeded) and a Grafana dashboard. Both read the metrics pushed with `pushgateway.url`.
+`deploy/monitoring/` has a PrometheusRule with the alerts `RestoreDrillFailed`, `RestoreDrillStale`, `RestoreDrillRTOExceeded` and `RestoreDrillBackupTooOld` (backup older than the RPO objective), and a Grafana dashboard. Both read the metrics pushed with `pushgateway.url`.
 
 ## MCP server
 

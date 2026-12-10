@@ -32,3 +32,21 @@ func TestRulesUseKnownMetrics(t *testing.T) {
 		}
 	}
 }
+
+func TestRuleNames(t *testing.T) {
+	b, err := os.ReadFile("../../deploy/monitoring/prometheus-rules.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, m := range regexp.MustCompile(`- alert: (\w+)`).FindAllStringSubmatch(string(b), -1) {
+		names = append(names, m[1])
+	}
+	if got := strings.Join(names, ","); got != "RestoreDrillFailed,RestoreDrillStale,RestoreDrillRTOExceeded,RestoreDrillBackupTooOld" {
+		t.Errorf("alerts %s", got)
+	}
+	failed := string(b)[strings.Index(string(b), "RestoreDrillFailed"):strings.Index(string(b), "RestoreDrillStale")]
+	if strings.Contains(failed, "$value") || !strings.Contains(failed, "restorewitness_checks_failed") {
+		t.Errorf("RestoreDrillFailed must point at restorewitness_checks_failed, not $value:\n%s", failed)
+	}
+}

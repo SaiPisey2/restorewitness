@@ -42,3 +42,18 @@ func TestGuardPoliciesCanBeDisabled(t *testing.T) {
 		t.Error("policies rendered with guardPolicies.enabled=false")
 	}
 }
+
+func TestEvidencePVCKeptOnUninstall(t *testing.T) {
+	out := render(t)
+	i := strings.Index(out, "kind: PersistentVolumeClaim")
+	if i < 0 {
+		t.Fatal("no PersistentVolumeClaim rendered")
+	}
+	doc := out[i:]
+	if j := strings.Index(doc, "\n---"); j >= 0 {
+		doc = doc[:j]
+	}
+	if !strings.Contains(doc, "helm.sh/resource-policy: keep") {
+		t.Errorf("evidence PVC lacks helm.sh/resource-policy: keep:\n%s", doc)
+	}
+}
