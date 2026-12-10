@@ -451,8 +451,19 @@ make e2e    # end-to-end test on kind
 - sandbox namespaces and `rw-` Restores are gone after both drills, and the source namespace is unchanged (same UID and resourceVersion);
 - the restored pod cannot reach the network (deny-all is enforced);
 - the guard policies deny the ServiceAccount creating a namespace outside `rw-`, allow labelled `rw-` namespaces, deny exec and port-forward outside `rw-` namespaces, deny a Restore without `namespaceMapping`, and deny a NetworkPolicy in a source namespace;
-- a pass drill run with a token-only kubeconfig for the `restorewitness` ServiceAccount succeeds, which proves the shipped RBAC and all four policies allow a legitimate drill, and a drill with `sandbox.prefix: zz-` is denied by the namespace guard;
-- `sweep` removes an orphaned labelled sandbox and leaves an unlabelled `rw-` namespace alone.
+- a pass drill run with a token-only kubeconfig for the `restorewitness` ServiceAccount succeeds, which proves the shipped RBAC and all five policies allow a legitimate drill, and a drill with `sandbox.prefix: zz-` is denied by the namespace guard;
+- `sweep` removes an orphaned labelled sandbox and leaves an unlabelled `rw-` namespace alone;
+- an `http` check reads the seeded file from a busybox `httpd` container in the restored pod and records `httpStatus` 200, both as admin and as the ServiceAccount, while `kubectl port-forward` into the source namespace as the ServiceAccount is denied by the port-forward policy;
+- a drill with `latestFrom: {schedule: nightly}` restores the Backup labelled `velero.io/schedule-name=nightly`;
+- one drill over two namespaces from one backup passes a check in each and removes both sandboxes;
+- a drill pushed to a real Pushgateway (reached through a port-forward) exposes all eight `restorewitness_*` metrics with the drill label;
+- the file `init` writes for the app namespace drills to PASS, and carries the warning that its `["true"]` data check proves nothing;
+- `drill -f pass.yaml -f fail.yaml` and `drill -f DIR` print two verdict lines and exit 1, and a directory with one invalid file exits 3 before any namespace or Restore is created;
+- the webhook receives one JSON body for the failing drill and none for the passing one;
+- `report --expect` over the runs directory exits 0 with each drill listed and no script, valid JSON with `--format json`, and exit 1 with the copy listed as invalid evidence after a bundle directory is duplicated;
+- the Helm chart, installed with an image built from the working tree and loaded into kind, runs a Job created from its CronJob to Succeeded with an `http` check, the bundle copied off the evidence PVC verifies against the key, and the chart's own policies deny its ServiceAccount exec and port-forward in the source namespace.
+
+`make e2e` also needs `python3`, `curl` and `timeout`, and pulls `prom/pushgateway`, `golang` and the distroless base image. It takes about 30 minutes.
 
 Set `KEEP_CLUSTER=1` to keep the cluster, or `FRESH=1` to recreate it.
 

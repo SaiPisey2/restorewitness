@@ -23,5 +23,11 @@ spec:
         command: ["sh","-c","exec sleep 1000000"]
         readinessProbe: {exec: {command: ["test","-f","/data/rows.txt"]}, periodSeconds: 2}
         volumeMounts: [{name: data, mountPath: /data}]
+      - name: web
+        image: busybox:1.37
+        imagePullPolicy: IfNotPresent
+        command: ["httpd","-f","-p","8080","-h","/data"]
+        ports: [{containerPort: 8080}]
+        volumeMounts: [{name: data, mountPath: /data}]
       volumes:
       - {name: data, emptyDir: {}}

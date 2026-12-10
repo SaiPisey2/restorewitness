@@ -20,6 +20,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - A Helm chart, `charts/restorewitness`, with the CronJob, RBAC, evidence PVC and the five guard policies. The policies match the release ServiceAccount, so a non-default release name or namespace works.
 - `deploy/monitoring/` with a PrometheusRule (failed, stale, RTO exceeded, RPO exceeded) and a Grafana dashboard.
+- The e2e test now covers the `http` check (as admin and as the ServiceAccount, with port-forward into a source namespace denied), `latestFrom.schedule`, a two-namespace drill, a real Pushgateway, a drilled `init` file, multi-drill exit codes, webhook notifications, `report` with a duplicated bundle, and the Helm chart running a Job from its CronJob with an image built from the tree and a bundle verified off the evidence PVC.
 
 ### Fixed
 - An `exec` check without `container` on a pod with more than one container was an ERROR, because the API server requires a container name. It now uses the `kubectl.kubernetes.io/default-container` annotation or the first container, like `kubectl exec`.

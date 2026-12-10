@@ -22,4 +22,11 @@ spec:
       selector: app=shop-db
       command: ["sh","-c","nc -z -w 3 __S3_IP__ 8333 >/dev/null 2>&1; echo $?"]
       expect: {exitCode: 0, stdoutRegex: '^[1-9][0-9]*\s*$'}
+  - name: rows-http
+    http:
+      namespace: shop
+      selector: app=shop-db
+      port: 8080
+      path: /rows.txt
+      expect: {status: 200, bodyRegex: '(^|\n)1000\n$'}
   compliance: ["SOC2:A1.3","ISO27001:A.8.13"]

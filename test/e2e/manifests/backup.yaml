@@ -1,8 +1,8 @@
 apiVersion: velero.io/v1
 kind: Backup
-metadata: {name: __BACKUP__, namespace: velero}
+metadata: {name: __BACKUP__, namespace: velero, labels: {__LABELS__}}
 spec:
-  includedNamespaces: [shop]
+  includedNamespaces: [__NAMESPACES__]
   defaultVolumesToFsBackup: true
   storageLocation: default
   ttl: 72h0m0s

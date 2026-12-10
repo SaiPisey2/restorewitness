@@ -1,0 +1,15 @@
+# Mounts the chart's evidence PVC read-only so the bundle can be copied off with kubectl cp.
+apiVersion: v1
+kind: Pod
+metadata: {name: evidence-reader, namespace: restorewitness}
+spec:
+  restartPolicy: Never
+  containers:
+  - name: reader
+    image: busybox:1.37
+    imagePullPolicy: IfNotPresent
+    command: ["sh","-c","exec sleep 1000000"]
+    volumeMounts: [{name: evidence, mountPath: /evidence, readOnly: true}]
+  volumes:
+  - name: evidence
+    persistentVolumeClaim: {claimName: __CLAIM__, readOnly: true}

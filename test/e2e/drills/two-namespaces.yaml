@@ -1,0 +1,23 @@
+apiVersion: restorewitness.dev/v1alpha1
+kind: Drill
+metadata: {name: shop-both}
+spec:
+  velero: {backup: {name: __BACKUP__}}
+  namespaces: [shop, shop2]
+  objectives: {rto: 5m, rpo: 24h}
+  checks:
+  - name: shop-rows
+    exec:
+      namespace: shop
+      selector: app=shop-db
+      container: db
+      command: ["sh","-c","wc -l < /data/rows.txt"]
+      expect: {exitCode: 0, stdoutRegex: '^\s*1000\s*$'}
+  - name: shop2-config-present
+    resourceExists: {namespace: shop2, apiVersion: v1, kind: ConfigMap, name: shop2-config}
+  - name: shop2-seed
+    exec:
+      namespace: shop2
+      selector: app=shop2-app
+      command: ["cat","/data/seed.txt"]
+      expect: {exitCode: 0, stdoutRegex: '^seeded-shop2\s*$'}

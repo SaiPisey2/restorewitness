@@ -1,0 +1,17 @@
+apiVersion: restorewitness.dev/v1alpha1
+kind: Drill
+metadata: {name: shop-latest}
+spec:
+  velero: {backup: {latestFrom: {schedule: nightly}}}
+  namespaces: [shop]
+  objectives: {rto: 5m, rpo: 24h}
+  checks:
+  - name: db-ready
+    podsReady: {namespace: shop, selector: app=shop-db}
+  - name: rows-http
+    http:
+      namespace: shop
+      selector: app=shop-db
+      port: 8080
+      path: /rows.txt
+      expect: {status: 200, bodyRegex: '(^|\n)1000\n$'}
