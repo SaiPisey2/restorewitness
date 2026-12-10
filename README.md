@@ -107,6 +107,18 @@ Use `--dry-run` first to resolve the backup and print the plan without creating 
 | `--notify-on` | `fail` | `fail` notifies on FAIL or ERROR, `always` also on PASS. Any other value exits 3. |
 | `--kubeconfig`, `--context` | default | Which cluster to use. |
 
+### Scaffold a drill with init
+
+`init` reads the Deployments and StatefulSets in a live namespace and prints a drill file. It only reads from the cluster.
+
+```sh
+restorewitness init --namespace orders --schedule nightly -o orders-drill.yaml
+```
+
+Pass exactly one of `--backup NAME` or `--schedule NAME`. Without `-o` the file goes to stdout. `-o` refuses to overwrite an existing file (exit 3).
+
+The file has one `podsReady` check per workload, a `resourceExists` check for up to 5 ConfigMaps the pod templates reference, and one `exec` data check. The data check runs `ls -A` on a PVC-backed mount and passes when the directory is not empty. If no workload mounts a PVC or volumeClaimTemplate, the check is `["true"]`, which proves nothing. Replace it with a real query before you rely on the drill. The image needs `sh`. Workloads whose selector has only `matchExpressions` are skipped with a warning. Objectives default to `rto: 15m` and `rpo: 24h`.
+
 ## Drill file
 
 ```yaml
