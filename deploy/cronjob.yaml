@@ -1,4 +1,4 @@
-# Provide: ConfigMap restorewitness-drill (key drill.yaml), Secret restorewitness-key (key rw.key),
+# Provide: ConfigMap restorewitness-drill (one or more *.yaml drill files), Secret restorewitness-key (key rw.key),
 # PVC restorewitness-evidence.
 apiVersion: batch/v1
 kind: CronJob
@@ -30,7 +30,7 @@ spec:
               type: RuntimeDefault
           initContainers:
             - name: sweep
-              image: ghcr.io/saipisey2/restorewitness:v0.1.1
+              image: ghcr.io/saipisey2/restorewitness:v0.2.0
               args: ["sweep", "--older-than", "6h"]
               imagePullPolicy: IfNotPresent
               resources:
@@ -45,8 +45,8 @@ spec:
                 - {name: tmp, mountPath: /tmp}
           containers:
             - name: drill
-              image: ghcr.io/saipisey2/restorewitness:v0.1.1
-              args: ["drill", "-f", "/config/drill.yaml", "--key", "/keys/rw.key", "--out", "/evidence"]
+              image: ghcr.io/saipisey2/restorewitness:v0.2.0
+              args: ["drill", "-f", "/config", "--key", "/keys/rw.key", "--out", "/evidence"]
               imagePullPolicy: IfNotPresent
               resources:
                 requests: {cpu: 50m, memory: 64Mi}

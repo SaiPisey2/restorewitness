@@ -45,7 +45,7 @@ Or build it yourself:
 docker build --build-arg VERSION=v0.1.1 -t restorewitness:v0.1.1 .
 ```
 
-The image is distroless and runs as UID 65532. The `deploy/` manifests expect `ghcr.io/saipisey2/restorewitness:v0.1.1`.
+The image is distroless and runs as UID 65532. The `deploy/` manifests expect `ghcr.io/saipisey2/restorewitness:v0.2.0`.
 
 To use it as a kubectl plugin, install the krew manifest: `kubectl krew install --manifest-url https://raw.githubusercontent.com/SaiPisey2/restorewitness/main/plugins/restore-drill.yaml`. Then run `kubectl restore-drill drill ...`. The plugin is not in the krew index yet. Without krew, name the binary `kubectl-restore_drill` and put it on your `PATH`.
 
@@ -366,7 +366,7 @@ Before applying, create three things in the `restorewitness` namespace:
 
 | Object | Name | Content |
 |---|---|---|
-| ConfigMap | `restorewitness-drill` | Key `drill.yaml`, your drill file. |
+| ConfigMap | `restorewitness-drill` | One or more `*.yaml` drill files. The job runs `drill -f /config`. |
 | Secret | `restorewitness-key` | Key `rw.key`, the private key. |
 | PersistentVolumeClaim | `restorewitness-evidence` | Where bundles are written. |
 
@@ -379,6 +379,36 @@ kubectl apply -k deploy/
 ```
 
 A failed drill makes the Job fail, so your usual Job-failure alerting works. Add `--pushgateway` to the container args to get metrics too.
+
+## Install with Helm
+
+The chart in `charts/restorewitness` runs the same CronJob, RBAC and guard policies as `deploy/`. Use the chart or `deploy/`, not both. The chart does not create the namespace.
+
+```sh
+restorewitness keygen --out rw   # writes rw.key and rw.pub
+kubectl -n restorewitness create secret generic restorewitness-key --from-file=rw.key=rw.key
+helm install restorewitness charts/restorewitness -n restorewitness \
+  --set-file 'drills.shop\.yaml'=examples/stateful-app-drill.yaml
+```
+
+The Secret must exist before the first run, with the key file named `rw.key`. Each entry under `drills` becomes a file in a ConfigMap and the job runs `drill -f /config`. Rendering fails if `drills` is empty.
+
+| Value | Default | Description |
+|---|---|---|
+| `drills` | `{}` | File name to drill file content. At least one is required. |
+| `schedule` | `0 3 * * *` | CronJob schedule. |
+| `image.tag` | `v` + chart `appVersion` | Image tag. |
+| `signingKey.secretName` | `restorewitness-key` | Existing Secret with `rw.key`. |
+| `evidence.existingClaim` | `""` | Existing PVC. Empty creates one from `evidence.size` and `evidence.storageClass`. |
+| `activeDeadlineSeconds` | `3600` | Job deadline. Raise it for many drills. |
+| `pushgateway.url` | `""` | Push metrics here. |
+| `notify.on` | `fail` | `fail` or `always`. |
+| `notify.slackSecret`, `notify.webhookSecret` | unset | Secret `name` and `key` for the notification URLs. |
+| `guardPolicies.enabled` | `true` | Render the five guard policies. |
+
+The guard policies match the ServiceAccount `system:serviceaccount:<namespace>:<release>-restorewitness`, so they follow the release name and namespace. All values are in `charts/restorewitness/README.md`.
+
+`deploy/monitoring/` has a PrometheusRule (failed drill, stale drill, RTO exceeded, RPO exceeded) and a Grafana dashboard. Both read the metrics pushed with `pushgateway.url`.
 
 ## MCP server
 

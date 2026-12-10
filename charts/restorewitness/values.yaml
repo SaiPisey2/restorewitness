@@ -1,0 +1,55 @@
+# Drill files, keyed by file name. At least one is required.
+# Example: --set-file 'drills.shop\.yaml'=examples/stateful-app-drill.yaml
+drills: {}
+
+image:
+  repository: ghcr.io/saipisey2/restorewitness
+  # Defaults to v<appVersion>.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# CronJob schedule (cron syntax, controller time zone).
+schedule: "0 3 * * *"
+
+# Hard limit per drill, passed as --timeout. Empty uses the binary default (30m).
+timeout: ""
+
+# Job deadline in seconds. Raise it for many drills: the run is killed at this limit.
+activeDeadlineSeconds: 3600
+
+serviceAccount:
+  # Defaults to the release fullname.
+  name: ""
+
+signingKey:
+  # Existing Secret in the release namespace with the private key under the key rw.key.
+  secretName: restorewitness-key
+
+evidence:
+  # Use an existing PVC instead of creating one.
+  existingClaim: ""
+  size: 1Gi
+  storageClass: ""
+
+pushgateway:
+  url: ""
+
+notify:
+  # fail (FAIL or ERROR) or always.
+  on: fail
+  slackSecret: {name: "", key: url}
+  webhookSecret: {name: "", key: url}
+
+# Extra arguments appended to `drill`.
+extraArgs: []
+
+resources:
+  requests: {cpu: 50m, memory: 64Mi}
+  limits: {memory: 256Mi}
+
+# The five ValidatingAdmissionPolicies that fence the ServiceAccount to rw- sandboxes.
+guardPolicies:
+  enabled: true
+
+nameOverride: ""
+fullnameOverride: ""

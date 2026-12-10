@@ -1,0 +1,9 @@
+apiVersion: v2
+name: restorewitness
+description: Scheduled Velero restore drills that write signed evidence.
+type: application
+version: 0.2.0
+appVersion: "0.2.0"
+home: https://github.com/SaiPisey2/restorewitness
+sources:
+  - https://github.com/SaiPisey2/restorewitness

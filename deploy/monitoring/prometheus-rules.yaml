@@ -1,0 +1,43 @@
+# PrometheusRule for the Prometheus Operator. Metrics come from the Pushgateway (--pushgateway).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: restorewitness
+  labels:
+    app.kubernetes.io/name: restorewitness
+spec:
+  groups:
+    - name: restorewitness
+      rules:
+        - alert: RestoreDrillFailed
+          expr: restorewitness_drill_success == 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Restore drill {{ $labels.drill }} failed"
+            description: "The last run of drill {{ $labels.drill }} did not pass. {{ $value }} checks failed or errored: see restorewitness_checks_failed."
+        - alert: RestoreDrillStale
+          expr: time() - restorewitness_last_run_timestamp_seconds > 2 * 86400
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Restore drill {{ $labels.drill }} has not run for 2 days"
+            description: "No result has been pushed for drill {{ $labels.drill }} in over 2 days. Check the CronJob."
+        - alert: RestoreRTOExceeded
+          expr: restorewitness_rto_seconds > restorewitness_rto_objective_seconds
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Restore of {{ $labels.drill }} took longer than its RTO objective"
+            description: "Measured recovery time {{ $value | humanizeDuration }} is over the objective."
+        - alert: RestoreRPOExceeded
+          expr: restorewitness_backup_age_seconds > restorewitness_rpo_objective_seconds
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Backup behind {{ $labels.drill }} is older than its RPO objective"
+            description: "The restored backup was {{ $value | humanizeDuration }} old when the drill ran."

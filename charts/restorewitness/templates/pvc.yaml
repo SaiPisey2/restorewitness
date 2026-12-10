@@ -1,0 +1,17 @@
+{{- if not .Values.evidence.existingClaim }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "restorewitness.evidenceClaim" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "restorewitness.labels" . | nindent 4 }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with .Values.evidence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.evidence.size }}
+{{- end }}

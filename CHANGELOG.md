@@ -18,7 +18,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - `report`, which verifies a directory of evidence bundles and writes an HTML, Markdown or JSON summary for an auditor: pass rate, RTO statistics and longest gap between passes per drill. Bundles that fail verification are listed apart, by directory name, and never counted. Exit 1 when a key is pinned and a bundle is invalid.
 
+- A Helm chart, `charts/restorewitness`, with the CronJob, RBAC, evidence PVC and the five guard policies. The policies match the release ServiceAccount, so a non-default release name or namespace works.
+- `deploy/monitoring/` with a PrometheusRule (failed, stale, RTO exceeded, RPO exceeded) and a Grafana dashboard.
+
 ### Changed
+- `deploy/cronjob.yaml` runs `drill -f /config` with the ConfigMap mounted as a directory, and uses image `v0.2.0`.
 - A drill now needs at least one `exec` or `http` check as its data check.
 
 ## [0.1.1] - 2026-12-10

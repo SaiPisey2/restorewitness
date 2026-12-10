@@ -1,0 +1,123 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "restorewitness.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "restorewitness.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ .Values.activeDeadlineSeconds }}
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            {{- include "restorewitness.labels" . | nindent 12 }}
+        spec:
+          serviceAccountName: {{ include "restorewitness.serviceAccountName" . }}
+          restartPolicy: Never
+          # Cleanup on SIGTERM: up to 3m waiting for the Restore plus 2m of deletes.
+          terminationGracePeriodSeconds: 330
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: sweep
+              image: {{ include "restorewitness.image" . }}
+              args: ["sweep", "--older-than", "6h"]
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {memory: 256Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - {name: tmp, mountPath: /tmp}
+          containers:
+            - name: drill
+              image: {{ include "restorewitness.image" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              args:
+                - drill
+                - -f
+                - /config
+                - --key
+                - /keys/rw.key
+                - --out
+                - /evidence
+                {{- with .Values.timeout }}
+                - --timeout
+                - {{ . | quote }}
+                {{- end }}
+                {{- with .Values.pushgateway.url }}
+                - --pushgateway
+                - {{ . | quote }}
+                {{- end }}
+                {{- with .Values.notify.on }}
+                - --notify-on
+                - {{ . | quote }}
+                {{- end }}
+                {{- range .Values.extraArgs }}
+                - {{ . | quote }}
+                {{- end }}
+              {{- if or .Values.notify.slackSecret.name .Values.notify.webhookSecret.name }}
+              env:
+                {{- with .Values.notify.slackSecret }}
+                {{- if .name }}
+                - name: RESTOREWITNESS_NOTIFY_SLACK
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .name }}
+                      key: {{ .key }}
+                {{- end }}
+                {{- end }}
+                {{- with .Values.notify.webhookSecret }}
+                {{- if .name }}
+                - name: RESTOREWITNESS_NOTIFY_WEBHOOK
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .name }}
+                      key: {{ .key }}
+                {{- end }}
+                {{- end }}
+              {{- end }}
+              resources:
+                {{- toYaml .Values.resources | nindent 16 }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - {name: config, mountPath: /config, readOnly: true}
+                - {name: key, mountPath: /keys, readOnly: true}
+                - {name: evidence, mountPath: /evidence}
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: config
+              configMap:
+                name: {{ include "restorewitness.fullname" . }}-drill
+            - name: key
+              secret:
+                secretName: {{ .Values.signingKey.secretName }}
+                items:
+                  - key: rw.key
+                    path: rw.key
+            - name: tmp
+              emptyDir: {}
+            - name: evidence
+              persistentVolumeClaim:
+                claimName: {{ include "restorewitness.evidenceClaim" . }}

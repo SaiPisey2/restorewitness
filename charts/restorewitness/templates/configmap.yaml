@@ -1,0 +1,12 @@
+{{- if not .Values.drills }}
+{{- fail "set .Values.drills: at least one drill file is required" }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "restorewitness.fullname" . }}-drill
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "restorewitness.labels" . | nindent 4 }}
+data:
+  {{- toYaml .Values.drills | nindent 2 }}

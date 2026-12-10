@@ -1,6 +1,6 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-.PHONY: build test lint e2e dist
+.PHONY: build test lint e2e dist chart-lint
 
 build:
 	go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/restorewitness ./cmd/restorewitness
@@ -27,3 +27,10 @@ dist:
 		rm -rf "$$stage"; \
 	done; done
 	cd dist && (command -v sha256sum >/dev/null && sha256sum *.tar.gz || shasum -a 256 *.tar.gz) > SHA256SUMS
+
+chart-lint:
+	helm lint charts/restorewitness --set-file 'drills.shop\.yaml'=examples/stateful-app-drill.yaml
+	helm template charts/restorewitness --set-file 'drills.shop\.yaml'=examples/stateful-app-drill.yaml >/dev/null
+	@if helm template charts/restorewitness >/dev/null 2>&1; then echo "chart must fail without drills"; exit 1; fi
+	python3 -m json.tool deploy/monitoring/grafana-dashboard.json >/dev/null
+	go test ./internal/charts ./internal/metrics
