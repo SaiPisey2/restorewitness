@@ -47,6 +47,7 @@ func pod(ns, name string, ready bool, labels map[string]string) *corev1.Pod {
 	}
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, Labels: labels},
+		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "db"}}},
 		Status:     corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: st}}},
 	}
 }
@@ -167,7 +168,8 @@ func TestExecDefaultsContainerOnMultiContainerPod(t *testing.T) {
 		f := &fakeExec{}
 		c := execCheck(0, "", false)
 		c.Exec.Container = tc.set
-		if r := Run(context.Background(), newEnv(f, multi(tc.ann)), c); r.Status != StatusPass || f.gotContainer != tc.want {
+		r := Run(context.Background(), newEnv(f, multi(tc.ann)), c)
+		if r.Status != StatusPass || f.gotContainer != tc.want || r.Message != "exit 0 (container "+tc.want+")" {
 			t.Errorf("%s: container %q, want %q (%+v)", tc.name, f.gotContainer, tc.want, r)
 		}
 	}
@@ -175,8 +177,19 @@ func TestExecDefaultsContainerOnMultiContainerPod(t *testing.T) {
 
 func TestExecWrongExitCode(t *testing.T) {
 	r := Run(context.Background(), readyEnv(&fakeExec{code: 2}), execCheck(0, "", false))
-	if r.Status != StatusFail || !strings.Contains(r.Message, "exit code 2") {
+	if r.Status != StatusFail || !strings.HasSuffix(r.Message, "exit code 2, want 0 (container db)") {
 		t.Fatalf("got %+v", r)
+	}
+}
+
+func TestExecMessageNamesContainer(t *testing.T) {
+	r := Run(context.Background(), readyEnv(&fakeExec{stdout: "42\n"}), execCheck(0, `^\d+\s*$`, true))
+	if r.Status != StatusPass || r.Message != "exit 0, output matched (container db)" {
+		t.Fatalf("got %+v", r)
+	}
+	r = Run(context.Background(), readyEnv(&fakeExec{stdout: "nope"}), execCheck(0, `^\d+$`, false))
+	if !strings.HasSuffix(r.Message, "(container db)") {
+		t.Fatalf("fail message %q lacks the container", r.Message)
 	}
 }
 

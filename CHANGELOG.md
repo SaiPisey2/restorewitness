@@ -6,13 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [0.2.0] - 2026-12-10
 
 ### Added
-- An `http` check. It port-forwards to the first Ready pod that matches the selector, sends one GET (5 second timeout, redirects not followed) and checks the status and an optional body regex. The report records `httpStatus`, and `redact: true` keeps only the body SHA-256.
+- An `http` check. It port-forwards to the first Ready pod that matches the selector, sends one GET (5 second timeout, redirects not followed) and checks the status and an optional body regex. A `path` with `?` or `#` is rejected, because query strings are not supported. The report records `httpStatus`, and `redact: true` keeps only the body SHA-256.
 - `pods/portforward` create in `deploy/rbac.yaml`, and a `restorewitness-portforward-sandbox-only` guard policy that limits port-forward to labelled `rw-` namespaces.
 
 - Gauges `restorewitness_rto_objective_seconds` and `restorewitness_rpo_objective_seconds` in `metrics.prom` and the Pushgateway push.
 - `drill --notify-webhook`, `--notify-slack` and `--notify-on fail|always`, with env fallbacks `RESTOREWITNESS_NOTIFY_WEBHOOK` and `RESTOREWITNESS_NOTIFY_SLACK`. Never sent with `--dry-run`. Each target has its own 10 second timeout and redirects are not followed. Failures are warnings and only the URL host is logged. A failure to write the bundle is an ERROR and is still notified, with an empty `bundle`.
 
-- `init`, which scaffolds a drill file from a namespace: one `podsReady` per Deployment and StatefulSet, `resourceExists` for up to 5 referenced ConfigMaps, and an `exec` data check on a workload that mounts a PVC. It only reads from the cluster and refuses to overwrite `-o FILE`.
+- `init`, which scaffolds a drill file from a namespace: one `podsReady` per Deployment and StatefulSet, `resourceExists` for up to 5 referenced ConfigMaps, and an `exec` data check on a workload that mounts a PVC. Without such a workload the data check is a placeholder that fails until it is replaced with a real query. It only reads from the cluster and refuses to overwrite `-o FILE`.
 
 - `drill -f` can be repeated and can name a directory. All drills are validated first, run in sequence and exit with the worst code. After an interrupt the drills not started print `NOT RUN <drill>` and the exit code is 2.
 
@@ -27,7 +27,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 - `deploy/cronjob.yaml` runs `drill -f /config` with the ConfigMap mounted as a directory, and uses image `v0.2.0`.
-- A drill now needs at least one `exec` or `http` check as its data check.
+- A drill now needs at least one data check: an `exec` check, or an `http` check with `expect.bodyRegex`.
+- The `exec` result message names the container that ran the command, for example `exit 0, output matched (container db)`.
 
 ## [0.1.1] - 2026-12-10
 

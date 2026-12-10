@@ -61,7 +61,7 @@ func TestScaffoldParses(t *testing.T) {
 	cases := []struct {
 		name     string
 		objs     []any
-		wantExec string // substring of the exec command, or "true"
+		wantExec string // substring of the exec command
 		comment  string
 	}{
 		{
@@ -93,8 +93,8 @@ func TestScaffoldParses(t *testing.T) {
 			objs: []any{deploy("web", map[string]string{"app": "web"}, corev1.PodSpec{
 				Containers: []corev1.Container{{Name: "web"}},
 			})},
-			wantExec: "true",
-			comment:  "# replace with a real data query: this check proves nothing",
+			wantExec: "sh -c echo 'replace this check with a real data query' >&2; exit 1",
+			comment:  "# replace with a real data query: this placeholder fails on purpose",
 		},
 		{
 			name: "configmap mount does not count",
@@ -102,16 +102,16 @@ func TestScaffoldParses(t *testing.T) {
 				Volumes:    []corev1.Volume{cmVol("data", "cfg")},
 				Containers: []corev1.Container{{Name: "web", VolumeMounts: mount}},
 			})},
-			wantExec: "true",
-			comment:  "this check proves nothing",
+			wantExec: "exit 1",
+			comment:  "this placeholder fails on purpose",
 		},
 		{
 			name: "label values needing quotes",
 			objs: []any{deploy("web", map[string]string{"enabled": "true", "version": "1.0", "z": "null"}, corev1.PodSpec{
 				Containers: []corev1.Container{{Name: "web"}},
 			})},
-			wantExec: "true",
-			comment:  "this check proves nothing",
+			wantExec: "exit 1",
+			comment:  "this placeholder fails on purpose",
 		},
 	}
 	for _, c := range cases {

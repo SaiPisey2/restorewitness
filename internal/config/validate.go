@@ -96,10 +96,11 @@ func Validate(d *Drill) error {
 		if err := validateCheck(i, &s.Checks[i], inNS, names); err != nil {
 			return err
 		}
-		hasData = hasData || s.Checks[i].Exec != nil || s.Checks[i].HTTP != nil
+		c := &s.Checks[i]
+		hasData = hasData || c.Exec != nil || (c.HTTP != nil && c.HTTP.Expect.BodyRegex != "")
 	}
 	if !hasData {
-		return verr("spec.checks", "at least one exec or http (data) check is required")
+		return verr("spec.checks", "at least one exec check or http check with bodyRegex (data check) is required")
 	}
 	return nil
 }
@@ -181,6 +182,9 @@ func validateCheck(i int, c *Check, inNS, names map[string]bool) error {
 		}
 		if !strings.HasPrefix(h.Path, "/") {
 			return verr(q+".path", "must start with /")
+		}
+		if strings.ContainsAny(h.Path, "?#") {
+			return verr(q+".path", "query strings are not supported")
 		}
 		if h.Expect.BodyRegex != "" {
 			if _, err := regexp.Compile(h.Expect.BodyRegex); err != nil {

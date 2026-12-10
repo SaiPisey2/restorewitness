@@ -102,7 +102,7 @@ Use `--dry-run` first to resolve the backup and print the plan without creating 
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `-f`, `--file` | required | Drill file (YAML). |
+| `-f`, `--file` | required | Drill file (YAML), or a directory of `.yaml`/`.yml` files. Repeat the flag for several. |
 | `--key` | none | ed25519 signing key (PEM PKCS#8). If unset, an ephemeral key is generated and the bundle is self-asserted. |
 | `--out` | `runs` | Directory for evidence bundles. |
 | `--timeout` | `30m` | Hard limit from restore start. Raised to the RTO objective if lower. |
@@ -125,7 +125,7 @@ restorewitness init --namespace orders --schedule nightly -o orders-drill.yaml
 
 Pass exactly one of `--backup NAME` or `--schedule NAME`. Without `-o` the file goes to stdout. `-o` refuses to overwrite an existing file (exit 3).
 
-The file has one `podsReady` check per workload, a `resourceExists` check for up to 5 ConfigMaps the pod templates reference, and one `exec` data check. The data check runs `ls -A` on a PVC-backed mount and passes when the directory is not empty. If no workload mounts a PVC or volumeClaimTemplate, the check is `["true"]`, which proves nothing. Replace it with a real query before you rely on the drill. The image needs `sh`. Workloads whose selector has only `matchExpressions` are skipped with a warning. Objectives default to `rto: 15m` and `rpo: 24h`.
+The file has one `podsReady` check per workload, a `resourceExists` check for up to 5 ConfigMaps the pod templates reference, and one `exec` data check. The data check runs `ls -A` on a PVC-backed mount and passes when the directory is not empty. If no workload mounts a PVC or volumeClaimTemplate, the check is a placeholder that prints `replace this check with a real data query` and exits 1, so the drill FAILs until you replace it with a real query. The image needs `sh`. Workloads whose selector has only `matchExpressions` are skipped with a warning. Objectives default to `rto: 15m` and `rpo: 24h`.
 
 ## Drill file
 
@@ -175,7 +175,7 @@ Unknown fields are rejected. A bad file exits with code 3.
 | `spec.restore.excludedResources` | none | Extra resources to exclude, added to the default list (see the safety model). |
 | `spec.objectives.rto` | required | Recovery time objective, for example `30m`. Must be above zero. |
 | `spec.objectives.rpo` | required | Recovery point objective, for example `24h`. The age of the backup is compared with it. |
-| `spec.checks` | required | One or more checks. Names must be unique. At least one must be an `exec` or `http` check, run against the restored pods; otherwise the file is rejected. |
+| `spec.checks` | required | One or more checks. Names must be unique. At least one must be a data check, run against the restored pods: an `exec` check, or an `http` check with `expect.bodyRegex`. Otherwise the file is rejected. |
 | `spec.compliance` | none | Free-text control tags copied into the report, for example `SOC2:A1.3`. |
 
 Every check namespace must be one of `spec.namespaces`. Use the source name. restorewitness runs the check in the matching sandbox.
@@ -217,7 +217,7 @@ Runs a command in a pod that matches the selector and checks the exit code and s
     redact: true
 ```
 
-`container` is optional. Without it the check uses the container named by the `kubectl.kubernetes.io/default-container` annotation, else the first container, as `kubectl exec` does. `expect.exitCode` defaults to 0. `stdoutRegex` is optional. If set, stdout must match it (Go regular expression, unanchored, so add `^` and `$` to anchor it). With `redact: true` the report keeps only the SHA-256 of stdout and drops the stdout and stderr text. Use it when the output is sensitive.
+`container` is optional. Without it the check uses the container named by the `kubectl.kubernetes.io/default-container` annotation, else the first container, as `kubectl exec` does. The result message names the container that ran the command, for example `exit 0, output matched (container db)`. `expect.exitCode` defaults to 0. `stdoutRegex` is optional. If set, stdout must match it (Go regular expression, unanchored, so add `^` and `$` to anchor it). With `redact: true` the report keeps only the SHA-256 of stdout and drops the stdout and stderr text. Use it when the output is sensitive.
 
 ### http
 
@@ -235,7 +235,7 @@ Sends one GET to a Ready pod that matches the selector and checks the status and
     redact: false
 ```
 
-`path` defaults to `/`, `scheme` to `http` and `expect.status` to 200. `scheme` is `http` or `https`. With `https` the certificate is not verified, because the forwarded address is `127.0.0.1` and never matches it. The request times out after 5 seconds and redirects are not followed. The body is read up to 1 MiB and the report keeps the first 4096 bytes in `stdout`. `bodyRegex` is optional, a Go regular expression, unanchored. The report records `httpStatus`. With `redact: true` it keeps only the SHA-256 of the body.
+`path` defaults to `/` and must not contain `?` or `#` (query strings are not supported). `scheme` defaults to `http` and `expect.status` to 200. `scheme` is `http` or `https`. With `https` the certificate is not verified, because the forwarded address is `127.0.0.1` and never matches it. The request times out after 5 seconds and redirects are not followed. The body is read up to 1 MiB and the report keeps the first 4096 bytes in `stdout`. `bodyRegex` is a Go regular expression, unanchored. It is optional, but an `http` check counts as the drill's data check only when it is set, because a status code alone does not show that data came back. The report records `httpStatus`. With `redact: true` it keeps only the SHA-256 of the body.
 
 No Ready pod, a refused or reset connection, a timeout, or a wrong status or body is a failed attempt, and the check is retried until the drill timeout. A permission denial from the API server, an invalid request, or a missing port-forwarder is an ERROR. Like every check, an ERROR result is retried until the drill timeout.
 
@@ -457,7 +457,7 @@ make e2e    # end-to-end test on kind
 - a drill with `latestFrom: {schedule: nightly}` restores the Backup labelled `velero.io/schedule-name=nightly`;
 - one drill over two namespaces from one backup passes a check in each and removes both sandboxes;
 - a drill pushed to a real Pushgateway (reached through a port-forward) exposes all eight `restorewitness_*` metrics with the drill label;
-- the file `init` writes for the app namespace drills to PASS, and carries the warning that its `["true"]` data check proves nothing;
+- the file `init` writes for the app namespace parses and carries the placeholder comment, drills to FAIL with the placeholder data check failing, and drills to PASS once the placeholder is replaced with a real query;
 - `drill -f pass.yaml -f fail.yaml` and `drill -f DIR` print two verdict lines and exit 1, and a directory with one invalid file exits 3 before any namespace or Restore is created;
 - the webhook receives one JSON body for the failing drill and none for the passing one;
 - `report --expect` over the runs directory exits 0 with each drill listed and no script, valid JSON with `--format json`, and exit 1 with the copy listed as invalid evidence after a bundle directory is duplicated;

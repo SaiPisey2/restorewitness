@@ -117,13 +117,17 @@ func Build(ctx context.Context, k kubernetes.Interface, o Options) ([]byte, erro
 		w("        expect: {exitCode: 0, stdoutRegex: %s}\n        redact: true\n", q(execRegex))
 	} else {
 		x = ws[0]
-		w("    # replace with a real data query: this check proves nothing\n")
-		w("    - name: %s\n      exec:\n        namespace: %s\n        selector: %s\n        command: [\"true\"]\n",
+		w("    # replace with a real data query: this placeholder fails on purpose\n")
+		w("    - name: %s\n      exec:\n        namespace: %s\n        selector: %s\n",
 			q(unique("data-present")), q(o.Namespace), q(x.selector))
+		w("        command: [\"sh\", \"-c\", %s]\n", q(placeholder))
 		w("        expect: {exitCode: 0}\n        redact: true\n")
 	}
 	return b.Bytes(), nil
 }
+
+// placeholder fails so an unedited scaffold can never PASS.
+const placeholder = "echo 'replace this check with a real data query' >&2; exit 1"
 
 func claimNames(s appsv1.StatefulSet) map[string]bool {
 	m := map[string]bool{}

@@ -59,7 +59,8 @@ func runExec(ctx context.Context, env Env, e *config.Exec) Result {
 	if len(ready) == 0 {
 		return Result{Status: StatusFail, Message: "no ready pod for selector " + e.Selector}
 	}
-	stdout, stderr, code, err := env.Exec.Exec(ctx, ns, ready[0].Name, execContainer(&ready[0], e.Container), e.Command)
+	container := execContainer(&ready[0], e.Container)
+	stdout, stderr, code, err := env.Exec.Exec(ctx, ns, ready[0].Name, container, e.Command)
 	if err != nil {
 		return errResult("exec in %s: %v", ready[0].Name, err)
 	}
@@ -73,8 +74,13 @@ func runExec(ctx context.Context, env Env, e *config.Exec) Result {
 		res.Status, res.Message = StatusFail, fmt.Sprintf("exit code %d, want %d", code, e.Expect.ExitCode)
 	case e.Expect.StdoutRegex != "" && !re.Match(stdout):
 		res.Status, res.Message = StatusFail, fmt.Sprintf("stdout does not match %q", e.Expect.StdoutRegex)
+	case e.Expect.StdoutRegex != "":
+		res.Status, res.Message = StatusPass, fmt.Sprintf("exit %d, output matched", code)
 	default:
-		res.Status, res.Message = StatusPass, "exec ok"
+		res.Status, res.Message = StatusPass, fmt.Sprintf("exit %d", code)
+	}
+	if container != "" {
+		res.Message += " (container " + container + ")"
 	}
 	return res
 }

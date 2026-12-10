@@ -194,6 +194,8 @@ func TestValidate(t *testing.T) {
 		{"http port too high", func(d *Drill) { withHTTP(d).Port = 65536 }, "spec.checks[3].http.port"},
 		{"http scheme", func(d *Drill) { withHTTP(d).Scheme = "ftp" }, "spec.checks[3].http.scheme"},
 		{"http path no slash", func(d *Drill) { withHTTP(d).Path = "healthz" }, "spec.checks[3].http.path"},
+		{"http path query", func(d *Drill) { withHTTP(d).Path = "/healthz?full=1" }, "spec.checks[3].http.path"},
+		{"http path fragment", func(d *Drill) { withHTTP(d).Path = "/healthz#x" }, "spec.checks[3].http.path"},
 		{"http bad regex", func(d *Drill) { withHTTP(d).Expect.BodyRegex = "(" }, "spec.checks[3].http.expect.bodyRegex"},
 		{"two types incl http", func(d *Drill) { withHTTP(d); d.Spec.Checks[3].Exec = d.Spec.Checks[2].Exec }, "spec.checks[3]"},
 		{"excludedResources empty entry", func(d *Drill) { d.Spec.Restore.ExcludedResources = []string{"a", ""} }, "spec.restore.excludedResources[1]"},
@@ -236,7 +238,7 @@ func TestValidateRequiresExecCheck(t *testing.T) {
 	if err := Validate(d); !errors.As(err, &ve) {
 		t.Fatalf("err = %v", err)
 	}
-	if ve.Field != "spec.checks" || ve.Msg != "at least one exec or http (data) check is required" {
+	if ve.Field != "spec.checks" || ve.Msg != "at least one exec check or http check with bodyRegex (data check) is required" {
 		t.Errorf("got %q: %q", ve.Field, ve.Msg)
 	}
 }
@@ -329,14 +331,29 @@ func TestParseHTTPExplicit(t *testing.T) {
 func TestValidateHTTPIsDataCheck(t *testing.T) {
 	d := baseDrill()
 	d.Spec.Checks = d.Spec.Checks[:1]
-	withHTTP(d)
+	withHTTP(d).Expect.BodyRegex = "ok"
 	if err := Validate(d); err != nil {
-		t.Fatalf("podsReady + http must pass the data rule: %v", err)
+		t.Fatalf("podsReady + http with bodyRegex must pass the data rule: %v", err)
 	}
 	d = baseDrill()
 	d.Spec.Checks = d.Spec.Checks[:1]
+	withHTTP(d)
 	var ve *ValidationError
+	if err := Validate(d); !errors.As(err, &ve) || ve.Field != "spec.checks" || ve.Msg != "at least one exec check or http check with bodyRegex (data check) is required" {
+		t.Fatalf("http without bodyRegex must fail the data rule: %v", err)
+	}
+	d = baseDrill()
+	d.Spec.Checks = d.Spec.Checks[:1]
 	if err := Validate(d); !errors.As(err, &ve) || ve.Field != "spec.checks" {
 		t.Fatalf("podsReady only must fail the data rule: %v", err)
+	}
+}
+
+func TestValidateHTTPPathQuery(t *testing.T) {
+	d := baseDrill()
+	withHTTP(d).Path = "/x?a=1"
+	var ve *ValidationError
+	if err := Validate(d); !errors.As(err, &ve) || ve.Msg != "query strings are not supported" {
+		t.Fatalf("err %v", err)
 	}
 }

@@ -256,13 +256,38 @@ check "(m) both sandboxes gone after the drill" wait_no_sandboxes
 check "(m) no rw- restores left after the drill" no_rw_restores
 
 echo "== init"
+# init's drill is named shop like the pass drill, so report counts fold them together.
 set +e; "$BIN" init --context "$CTX" --namespace shop --backup "$BACKUP" -o "$WORK/init.yaml" >"$WORK/init.out" 2>"$WORK/init.stderr"; irc=$?; set -e
 expect_eq "(o) init exits 0" "$irc" 0
-check "(o) init warns the emptyDir fallback proves nothing" grep -q '# replace with a real data query: this check proves nothing' "$WORK/init.yaml"
-check "(o) init fallback exec is [\"true\"]" grep -q 'command: \["true"\]' "$WORK/init.yaml"
+check "(o) init file parses (drill --dry-run)" "$BIN" drill -f "$WORK/init.yaml" --context "$CTX" --dry-run
+check "(o) init marks the emptyDir fallback as a failing placeholder" \
+  grep -q '# replace with a real data query: this placeholder fails on purpose' "$WORK/init.yaml"
+# rto 2m only so the failing placeholder stops retrying sooner; the check itself is untouched
+sed 's/^    rto: 15m$/    rto: 2m/' "$WORK/init.yaml" > "$WORK/init-raw.yaml"
+grep -q "^    rto: 2m$" "$WORK/init-raw.yaml" || { echo "init-raw drill not generated" >&2; exit 1; }
+run_drill init-raw "$WORK/runs" 2m
+expect_eq "(o) unedited init drill exits 1" "$RC" 1
+INIT_BUNDLE="$(bundle_of "$LINE")"
+expect_eq "(o) unedited init drill verdict FAIL" "$(jq -r .verdict "$INIT_BUNDLE/report.json" 2>/dev/null)" FAIL
+expect_eq "(o) the placeholder data-present is the failing check" \
+  "$(jq -r '[.checks[] | select(.status!="pass") | .name] | join(",")' "$INIT_BUNDLE/report.json" 2>/dev/null)" data-present
+check "(o) sandbox namespaces gone after unedited init drill" wait_no_sandboxes
+check "(o) placeholder replaced with a real query for the fixture" python3 - "$WORK/init.yaml" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = 'command: ["sh", "-c", "echo \'replace this check with a real data query\' >&2; exit 1"]\n        expect: {exitCode: 0}'
+new = 'command: ["sh", "-c", "wc -l < /data/rows.txt"]\n        expect: {exitCode: 0, stdoutRegex: "^\\\\s*1000\\\\s*$"}'
+if old not in s:
+    sys.exit("placeholder not found")
+open(p, "w").write(s.replace(old, new))
+PY
 run_drill init "$WORK/runs"
-expect_eq "(o) init drill exits 0" "$RC" 0
-expect_eq "(o) init drill verdict PASS" "$(jq -r .verdict "$(bundle_of "$LINE")/report.json" 2>/dev/null)" PASS
+expect_eq "(o) edited init drill exits 0" "$RC" 0
+INIT_BUNDLE="$(bundle_of "$LINE")"
+expect_eq "(o) edited init drill verdict PASS" "$(jq -r .verdict "$INIT_BUNDLE/report.json" 2>/dev/null)" PASS
+check "(o) the data-present result names the container db" \
+  bash -c "jq -r '.checks[] | select(.name==\"data-present\") | .message' '$INIT_BUNDLE/report.json' | grep -q '(container db)'"
 check "(o) sandbox namespaces gone after init drill" wait_no_sandboxes
 
 echo "== multi-drill + notifications"
