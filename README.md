@@ -102,6 +102,9 @@ Use `--dry-run` first to resolve the backup and print the plan without creating 
 | `--allow-partial` | off | Allow PASS when the Restore is `PartiallyFailed`. |
 | `--dry-run` | off | Resolve the backup and print the plan. Writes nothing. |
 | `--pushgateway` | none | Pushgateway base URL. |
+| `--notify-webhook` | none | POST the result as JSON to this URL. Env `RESTOREWITNESS_NOTIFY_WEBHOOK`. |
+| `--notify-slack` | none | Post a message to this Slack incoming-webhook URL. Env `RESTOREWITNESS_NOTIFY_SLACK`. |
+| `--notify-on` | `fail` | `fail` notifies on FAIL or ERROR, `always` also on PASS. Any other value exits 3. |
 | `--kubeconfig`, `--context` | default | Which cluster to use. |
 
 ## Drill file
@@ -275,10 +278,20 @@ The fingerprint is `SHA256:` followed by the unpadded base64 of the SHA-256 of t
 | `restorewitness_drill_verdict` | `drill`, `verdict` | One series per verdict (PASS, FAIL, ERROR). The current one is 1. |
 | `restorewitness_rto_seconds` | `drill` | Measured recovery time. Absent if not measured. |
 | `restorewitness_backup_age_seconds` | `drill` | Age of the restored backup. Absent if unknown. |
+| `restorewitness_rto_objective_seconds` | `drill` | Configured RTO objective. |
+| `restorewitness_rpo_objective_seconds` | `drill` | Configured RPO objective. |
 | `restorewitness_checks_failed` | `drill` | Number of checks that failed or errored. |
 | `restorewitness_last_run_timestamp_seconds` | `drill` | Unix time the drill finished. |
 
 With `--pushgateway http://pushgateway:9091`, the drill also PUTs these metrics to `/metrics/job/restorewitness/drill/<drill>`. A push failure is recorded as a warning and does not change the verdict. For a node_exporter textfile collector, copy `metrics.prom` into its directory instead.
+
+## Notifications
+
+Pass `--notify-webhook` or `--notify-slack` (or the environment variables in the flag table) to be told when a drill fails. Flags win over the environment. Notifications are sent after the bundle is written and never with `--dry-run`.
+
+The webhook receives a JSON POST with `drill`, `runID`, `verdict`, `reasons`, `rtoSeconds`, `backupAgeSeconds`, `startedAt`, `finishedAt` and `bundle`. Unmeasured values are `null`. Slack receives `{"text": ...}` with the verdict, RTO, backup age and one line per reason.
+
+A request times out after 10 seconds. A failed notification is logged as a warning and never changes the verdict or the exit code. The URLs are secrets: they are not written to the report or the logs, only the host is.
 
 ## Safety model
 

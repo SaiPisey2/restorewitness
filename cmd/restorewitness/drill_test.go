@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -284,5 +287,47 @@ func TestDrillHelpDocumentsInterrupt(t *testing.T) {
 	_, stdout, _ := runMain("drill", "--help")
 	if !strings.Contains(stdout, "A second Ctrl-C does not abort cleanup") {
 		t.Fatalf("help:\n%s", stdout)
+	}
+}
+
+func TestDrillCmdNotifyEnvFallbackAndFlagWins(t *testing.T) {
+	useFakeDrill(t, "999")
+	var envHits, flagHits atomic.Int32
+	envSrv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { envHits.Add(1) }))
+	defer envSrv.Close()
+	flagSrv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { flagHits.Add(1) }))
+	defer flagSrv.Close()
+	t.Setenv("RESTOREWITNESS_NOTIFY_WEBHOOK", envSrv.URL)
+	t.Setenv("RESTOREWITNESS_NOTIFY_SLACK", envSrv.URL)
+
+	args := []string{"drill", "-f", writeDrill(t), "--out", t.TempDir(), "--timeout", "100ms", "--interval", "5ms"}
+	if code, _, stderr := runMain(args...); code != 1 || envHits.Load() != 2 {
+		t.Fatalf("env fallback: exit %d hits %d stderr %s", code, envHits.Load(), stderr)
+	}
+	if code, _, _ := runMain(append(args, "--notify-webhook", flagSrv.URL)...); code != 1 || flagHits.Load() != 1 || envHits.Load() != 3 {
+		t.Fatalf("flag must win over env: exit %d flag %d env %d", code, flagHits.Load(), envHits.Load())
+	}
+}
+
+func TestDrillCmdNotifyOnInvalidExit3(t *testing.T) {
+	useFakeDrill(t, "1000")
+	code, _, stderr := runMain("drill", "-f", writeDrill(t), "--out", t.TempDir(), "--notify-on", "sometimes")
+	if code != 3 || !strings.Contains(stderr, "--notify-on") {
+		t.Fatalf("exit %d stderr %q", code, stderr)
+	}
+	t.Setenv("RESTOREWITNESS_NOTIFY_SLACK", "")
+	useFakeDrill(t, "1000")
+	if code, _, stderr := runMain("drill", "-f", writeDrill(t), "--out", t.TempDir(), "--notify-on", "always", "--timeout", "2s", "--interval", "5ms"); code != 0 {
+		t.Fatalf("always without targets: exit %d %s", code, stderr)
+	}
+}
+
+func TestDrillCmdDryRunNeverNotifies(t *testing.T) {
+	useFakeDrill(t, "1000")
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer srv.Close()
+	if code, _, stderr := runMain("drill", "-f", writeDrill(t), "--dry-run", "--notify-webhook", srv.URL, "--notify-on", "always"); code != 0 || hits.Load() != 0 {
+		t.Fatalf("exit %d hits %d %s", code, hits.Load(), stderr)
 	}
 }

@@ -9,6 +9,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - An `http` check. It port-forwards to the first Ready pod that matches the selector, sends one GET (5 second timeout, redirects not followed) and checks the status and an optional body regex. The report records `httpStatus`, and `redact: true` keeps only the body SHA-256.
 - `pods/portforward` create in `deploy/rbac.yaml`, and a `restorewitness-portforward-sandbox-only` guard policy that limits port-forward to labelled `rw-` namespaces.
 
+- Gauges `restorewitness_rto_objective_seconds` and `restorewitness_rpo_objective_seconds` in `metrics.prom` and the Pushgateway push.
+- `drill --notify-webhook`, `--notify-slack` and `--notify-on fail|always`, with env fallbacks `RESTOREWITNESS_NOTIFY_WEBHOOK` and `RESTOREWITNESS_NOTIFY_SLACK`. Never sent with `--dry-run`; failures are warnings and only the URL host is logged.
+
 ### Changed
 - A drill now needs at least one `exec` or `http` check as its data check.
 

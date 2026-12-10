@@ -17,6 +17,7 @@ import (
 	"github.com/SaiPisey2/restorewitness/internal/drill"
 	"github.com/SaiPisey2/restorewitness/internal/evidence"
 	"github.com/SaiPisey2/restorewitness/internal/kube"
+	"github.com/SaiPisey2/restorewitness/internal/notify"
 	"github.com/SaiPisey2/restorewitness/internal/report"
 )
 
@@ -46,6 +47,7 @@ func fmtSeconds(v *float64, round time.Duration) string {
 func newDrillCmd() *cobra.Command {
 	var (
 		file, kubeconfig, kctx, out, keyPath, pushgateway string
+		notifyWebhook, notifySlack, notifyOn              string
 		timeout, interval                                 time.Duration
 		allowPartial, dryRun                              bool
 	)
@@ -68,6 +70,16 @@ A second Ctrl-C does not abort cleanup; leftovers from a killed process are remo
 			}
 			if timeout < 0 {
 				return &exitError{code: 3, msg: "--timeout must not be negative"}
+			}
+			if notifyOn != "fail" && notifyOn != "always" {
+				return &exitError{code: 3, msg: "--notify-on must be fail or always"}
+			}
+			// flags win over the environment; the URLs are secrets, so they stay out of help and logs
+			if notifyWebhook == "" {
+				notifyWebhook = os.Getenv("RESTOREWITNESS_NOTIFY_WEBHOOK")
+			}
+			if notifySlack == "" {
+				notifySlack = os.Getenv("RESTOREWITNESS_NOTIFY_SLACK")
 			}
 			d, err := config.Load(file)
 			if err != nil {
@@ -97,6 +109,7 @@ A second Ctrl-C does not abort cleanup; leftovers from a killed process are remo
 			r, dir, err := drill.Run(ctx, d, deps, drill.Options{
 				Out: out, Key: key, Ephemeral: ephemeral, Timeout: timeout, Interval: interval,
 				AllowPartial: allowPartial, DryRun: dryRun, Pushgateway: pushgateway,
+				Notify:  notify.Config{Webhook: notifyWebhook, Slack: notifySlack, On: notifyOn},
 				Version: version, Stdout: cmd.OutOrStdout(),
 				Logger: slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), nil)),
 			})
@@ -142,6 +155,9 @@ A second Ctrl-C does not abort cleanup; leftovers from a killed process are remo
 	f.DurationVar(&interval, "interval", 5*time.Second, "retry interval for failing checks")
 	f.BoolVar(&allowPartial, "allow-partial", false, "allow PASS when the restore is PartiallyFailed")
 	f.StringVar(&pushgateway, "pushgateway", "", "Pushgateway base URL")
+	f.StringVar(&notifyWebhook, "notify-webhook", "", "POST the result as JSON to this URL (env RESTOREWITNESS_NOTIFY_WEBHOOK)")
+	f.StringVar(&notifySlack, "notify-slack", "", "post a Slack message to this incoming-webhook URL (env RESTOREWITNESS_NOTIFY_SLACK)")
+	f.StringVar(&notifyOn, "notify-on", "fail", "when to notify: fail (FAIL or ERROR) or always; never sent with --dry-run")
 	f.BoolVar(&dryRun, "dry-run", false, "resolve the backup and print the plan without writing anything")
 	return cmd
 }

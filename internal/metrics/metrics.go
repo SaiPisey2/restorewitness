@@ -13,8 +13,11 @@ type Input struct {
 	Verdict          string
 	RTOSeconds       *float64
 	BackupAgeSeconds *float64
-	ChecksFailed     int
-	Finished         time.Time
+	// Objectives are always emitted so alerts can compare measured values against them.
+	RTOObjectiveSeconds float64
+	RPOObjectiveSeconds float64
+	ChecksFailed        int
+	Finished            time.Time
 }
 
 func esc(s string) string {
@@ -54,6 +57,11 @@ func Render(in Input) []byte {
 		head("restorewitness_backup_age_seconds", "Age of the restored backup in seconds.")
 		fmt.Fprintf(&b, "restorewitness_backup_age_seconds{drill=\"%s\"} %g\n", d, *in.BackupAgeSeconds)
 	}
+
+	head("restorewitness_rto_objective_seconds", "Configured recovery time objective in seconds.")
+	fmt.Fprintf(&b, "restorewitness_rto_objective_seconds{drill=\"%s\"} %g\n", d, in.RTOObjectiveSeconds)
+	head("restorewitness_rpo_objective_seconds", "Configured recovery point objective in seconds.")
+	fmt.Fprintf(&b, "restorewitness_rpo_objective_seconds{drill=\"%s\"} %g\n", d, in.RPOObjectiveSeconds)
 
 	head("restorewitness_checks_failed", "Number of checks that failed or errored.")
 	fmt.Fprintf(&b, "restorewitness_checks_failed{drill=\"%s\"} %d\n", d, in.ChecksFailed)

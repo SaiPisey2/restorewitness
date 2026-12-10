@@ -68,11 +68,13 @@ func MetricsInput(r *Report) metrics.Input {
 		}
 	}
 	return metrics.Input{
-		Drill:            r.Drill,
-		Verdict:          string(r.Verdict),
-		RTOSeconds:       r.Measured.RTOSeconds,
-		BackupAgeSeconds: r.Measured.BackupAgeSeconds,
-		ChecksFailed:     failed,
-		Finished:         r.FinishedAt,
+		Drill:               r.Drill,
+		Verdict:             string(r.Verdict),
+		RTOSeconds:          r.Measured.RTOSeconds,
+		BackupAgeSeconds:    r.Measured.BackupAgeSeconds,
+		RTOObjectiveSeconds: r.Objectives.RTOSeconds,
+		RPOObjectiveSeconds: r.Objectives.RPOSeconds,
+		ChecksFailed:        failed,
+		Finished:            r.FinishedAt,
 	}
 }

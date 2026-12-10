@@ -25,6 +25,7 @@ import (
 	"github.com/SaiPisey2/restorewitness/internal/evidence"
 	"github.com/SaiPisey2/restorewitness/internal/kube"
 	"github.com/SaiPisey2/restorewitness/internal/metrics"
+	"github.com/SaiPisey2/restorewitness/internal/notify"
 	"github.com/SaiPisey2/restorewitness/internal/report"
 	"github.com/SaiPisey2/restorewitness/internal/sandbox"
 	"github.com/SaiPisey2/restorewitness/internal/velero"
@@ -58,6 +59,7 @@ type Options struct {
 	Timeout, Interval, PollInterval time.Duration
 	AllowPartial, DryRun            bool
 	Pushgateway                     string
+	Notify                          notify.Config
 	Version                         string
 	Stdout                          io.Writer
 	Logger                          *slog.Logger
@@ -141,6 +143,9 @@ func Run(ctx context.Context, d *config.Drill, deps Deps, opt Options) (*report.
 	dir, err := report.WriteBundle(opt.Out, s.r, opt.Key, time.Now())
 	if err != nil {
 		return s.r, "", fmt.Errorf("write bundle: %w", err)
+	}
+	if opt.Notify.Enabled() {
+		s.notify(dir)
 	}
 	return s.r, dir, nil
 }
@@ -366,6 +371,15 @@ func (s *runner) cleanup() {
 		if err := velero.DeleteRestore(ctx, s.deps.Dynamic, sp.Velero.Namespace, s.r.Restore.Name); err != nil {
 			s.warn("cleanup: %v", err)
 		}
+	}
+}
+
+// notify runs after the bundle is signed, so failures only reach the log; the errors carry the URL host only.
+func (s *runner) notify(dir string) {
+	ctx, cancel := context.WithTimeout(context.Background(), notify.Timeout)
+	defer cancel()
+	for _, err := range notify.Send(ctx, &http.Client{Timeout: notify.Timeout}, s.opt.Notify, s.r, dir) {
+		s.opt.Logger.Warn(err.Error(), "drill", s.r.Drill, "run", s.r.RunID)
 	}
 }
 

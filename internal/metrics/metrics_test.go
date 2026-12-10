@@ -26,6 +26,12 @@ restorewitness_rto_seconds{drill="pg"} 712.5
 # HELP restorewitness_backup_age_seconds Age of the restored backup in seconds.
 # TYPE restorewitness_backup_age_seconds gauge
 restorewitness_backup_age_seconds{drill="pg"} 90
+# HELP restorewitness_rto_objective_seconds Configured recovery time objective in seconds.
+# TYPE restorewitness_rto_objective_seconds gauge
+restorewitness_rto_objective_seconds{drill="pg"} 900
+# HELP restorewitness_rpo_objective_seconds Configured recovery point objective in seconds.
+# TYPE restorewitness_rpo_objective_seconds gauge
+restorewitness_rpo_objective_seconds{drill="pg"} 86400
 # HELP restorewitness_checks_failed Number of checks that failed or errored.
 # TYPE restorewitness_checks_failed gauge
 restorewitness_checks_failed{drill="pg"} 2
@@ -34,9 +40,9 @@ restorewitness_checks_failed{drill="pg"} 2
 restorewitness_last_run_timestamp_seconds{drill="pg"} 1767324000
 `
 
-func TestMetricsRender(t *testing.T) {
+func TestRenderObjectives(t *testing.T) {
 	got := string(Render(Input{Drill: "pg", Verdict: "FAIL", RTOSeconds: f64(712.5), BackupAgeSeconds: f64(90),
-		ChecksFailed: 2, Finished: time.Unix(1767324000, 0)}))
+		RTOObjectiveSeconds: 900, RPOObjectiveSeconds: 86400, ChecksFailed: 2, Finished: time.Unix(1767324000, 0)}))
 	if got != golden {
 		t.Errorf("mismatch:\n%s", got)
 	}

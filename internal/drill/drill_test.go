@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -30,6 +31,7 @@ import (
 
 	"github.com/SaiPisey2/restorewitness/internal/config"
 	"github.com/SaiPisey2/restorewitness/internal/evidence"
+	"github.com/SaiPisey2/restorewitness/internal/notify"
 	"github.com/SaiPisey2/restorewitness/internal/report"
 	"github.com/SaiPisey2/restorewitness/internal/sandbox"
 	"github.com/SaiPisey2/restorewitness/internal/velero"
@@ -732,5 +734,79 @@ func TestRunHTTPCheckRecordsStatus(t *testing.T) {
 	js, _ := os.ReadFile(filepath.Join(dir, "report.json"))
 	if !bytes.Contains(js, []byte(`"httpStatus": 200`)) && !bytes.Contains(js, []byte(`"httpStatus":200`)) {
 		t.Fatalf("report.json lacks httpStatus: %s", js)
+	}
+}
+
+func TestNotifyURLNotLeaked(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) }))
+	defer srv.Close()
+	const token = "/services/T000/B000/SECRETTOKEN"
+	e := newEnv(t, "Completed", backupObj("nightly-1", time.Now().Add(-time.Hour)))
+	e.exec.stdout = "999\n"
+	var logs bytes.Buffer
+	opt := e.opts()
+	opt.Timeout = 100 * time.Millisecond
+	opt.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	opt.Notify = notify.Config{Slack: srv.URL + token, Webhook: "http://127.0.0.1:1" + token, On: "fail"}
+	r, dir, err := Run(context.Background(), loadDrill(t, "50ms"), e.deps(), opt)
+	if err != nil || r.Verdict != report.Fail {
+		t.Fatalf("err %v verdict %s", err, r.Verdict)
+	}
+	if !strings.Contains(logs.String(), "notify") || !strings.Contains(logs.String(), strings.TrimPrefix(srv.URL, "http://")) {
+		t.Fatalf("failure should be logged with the host:\n%s", logs.String())
+	}
+	if strings.Contains(logs.String(), "SECRETTOKEN") || strings.Contains(logs.String(), "/services") {
+		t.Errorf("log leaks the URL:\n%s", logs.String())
+	}
+	files, _ := os.ReadDir(dir)
+	for _, f := range files {
+		b, _ := os.ReadFile(filepath.Join(dir, f.Name()))
+		if bytes.Contains(b, []byte("SECRETTOKEN")) || bytes.Contains(b, []byte(srv.URL)) {
+			t.Errorf("%s leaks the URL", f.Name())
+		}
+	}
+	verifyBundle(t, dir, e.priv)
+}
+
+func TestNotifySentAfterBundleAndSkippedOnDryRun(t *testing.T) {
+	var n atomic.Int32
+	var bundle atomic.Value
+	var dirSeen atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		n.Add(1)
+		b, _ := io.ReadAll(req.Body)
+		var p struct{ Bundle string }
+		_ = json.Unmarshal(b, &p)
+		bundle.Store(p.Bundle)
+		_, err := os.Stat(filepath.Join(p.Bundle, "manifest.sig"))
+		dirSeen.Store(err == nil)
+	}))
+	defer srv.Close()
+	e := newEnv(t, "Completed", backupObj("nightly-1", time.Now().Add(-time.Hour)))
+	e.exec.stdout = "999\n"
+	opt := e.opts()
+	opt.Timeout = 100 * time.Millisecond
+	opt.Notify = notify.Config{Webhook: srv.URL, On: "fail"}
+	_, dir, _ := Run(context.Background(), loadDrill(t, "50ms"), e.deps(), opt)
+	if n.Load() != 1 || bundle.Load() != dir || !dirSeen.Load() {
+		t.Fatalf("calls %d bundle %v want %s signed %v", n.Load(), bundle.Load(), dir, dirSeen.Load())
+	}
+
+	// ERROR verdict (missing backup) also notifies when On is fail
+	e2 := newEnv(t, "Completed")
+	opt = e2.opts()
+	opt.Notify = notify.Config{Webhook: srv.URL, On: "fail"}
+	if r, _, _ := Run(context.Background(), loadDrill(t, "15m"), e2.deps(), opt); r.Verdict != report.Error {
+		t.Fatalf("verdict %s", r.Verdict)
+	}
+	if n.Load() != 2 {
+		t.Fatalf("ERROR should notify, calls %d", n.Load())
+	}
+
+	opt.DryRun = true
+	opt.Notify.On = "always"
+	Run(context.Background(), loadDrill(t, "15m"), e.deps(), opt)
+	if n.Load() != 2 {
+		t.Fatalf("dry-run must never notify, calls %d", n.Load())
 	}
 }
