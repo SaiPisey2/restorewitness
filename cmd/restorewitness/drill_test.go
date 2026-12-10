@@ -331,3 +331,121 @@ func TestDrillCmdDryRunNeverNotifies(t *testing.T) {
 		t.Fatalf("exit %d hits %d %s", code, hits.Load(), stderr)
 	}
 }
+
+func writeNamed(t *testing.T, dir, file, name string) string {
+	t.Helper()
+	p := filepath.Join(dir, file)
+	body := strings.Replace(cliDrill, "name: orders-db", "name: "+name, 1)
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestLoadDrillsDirSorted(t *testing.T) {
+	dir := t.TempDir()
+	writeNamed(t, dir, "b.yaml", "bravo")
+	writeNamed(t, dir, "a.yml", "alpha")
+	writeNamed(t, dir, "c.yaml", "charlie")
+	writeNamed(t, dir, "notes.txt", "ignored")
+	if err := os.Mkdir(filepath.Join(dir, "sub.yaml"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ds, err := loadDrills([]string{dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, d := range ds {
+		got = append(got, d.Metadata.Name)
+	}
+	if strings.Join(got, ",") != "alpha,bravo,charlie" {
+		t.Fatalf("order %v", got)
+	}
+	empty := t.TempDir()
+	if _, err := loadDrills([]string{empty}); err == nil || err.Error() != "no drill files in "+empty {
+		t.Fatalf("empty dir: %v", err)
+	}
+}
+
+func TestLoadDrillsDuplicateName(t *testing.T) {
+	dir := t.TempDir()
+	a := writeNamed(t, dir, "a.yaml", "same")
+	b := writeNamed(t, dir, "b.yaml", "same")
+	if _, err := loadDrills([]string{a, b}); err == nil || err.Error() != "duplicate drill name same in "+b {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := loadDrills([]string{a, a}); err == nil || !strings.Contains(err.Error(), "duplicate drill name same") {
+		t.Fatalf("same file twice: %v", err)
+	}
+}
+
+func TestDrillMultiValidatesAllFirst(t *testing.T) {
+	dir := t.TempDir()
+	good := writeNamed(t, dir, "good.yaml", "good")
+	bad := filepath.Join(dir, "bad.yaml")
+	if err := os.WriteFile(bad, []byte("apiVersion: nope\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	prev := drillDeps
+	drillDeps = func(string, string) (drill.Deps, error) {
+		calls.Add(1)
+		return drill.Deps{}, errors.New("must not be called")
+	}
+	t.Cleanup(func() { drillDeps = prev })
+	code, stdout, stderr := runMain("drill", "-f", good, "-f", bad, "--out", t.TempDir())
+	if code != 3 || calls.Load() != 0 || stdout != "" || !strings.Contains(stderr, "bad.yaml") {
+		t.Fatalf("exit %d calls %d stdout %q stderr %q", code, calls.Load(), stdout, stderr)
+	}
+}
+
+func TestDrillMultiRunsEachAndSharesClients(t *testing.T) {
+	useFakeDrill(t, "1000")
+	var calls atomic.Int32
+	inner := drillDeps
+	drillDeps = func(a, b string) (drill.Deps, error) { calls.Add(1); return inner(a, b) }
+	dir := t.TempDir()
+	writeNamed(t, dir, "a.yaml", "alpha")
+	writeNamed(t, dir, "b.yaml", "bravo")
+	code, stdout, stderr := runMain("drill", "-f", dir, "--out", t.TempDir(), "--timeout", "2s", "--interval", "5ms")
+	if code != 0 || calls.Load() != 1 {
+		t.Fatalf("exit %d calls %d stderr %s", code, calls.Load(), stderr)
+	}
+	if !strings.Contains(stdout, "PASS alpha ") || !strings.Contains(stdout, "PASS bravo ") ||
+		strings.Index(stdout, "alpha") > strings.Index(stdout, "bravo") {
+		t.Fatalf("stdout %q", stdout)
+	}
+}
+
+func TestDrillMultiCancelledReportsNotRun(t *testing.T) {
+	useFakeDrill(t, "1000")
+	dir := t.TempDir()
+	writeNamed(t, dir, "a.yaml", "alpha")
+	writeNamed(t, dir, "b.yaml", "bravo")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	root := newRootCmd()
+	var out, errb bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&errb)
+	root.SetArgs([]string{"drill", "-f", dir, "--out", t.TempDir(), "--timeout", "2s", "--interval", "5ms"})
+	err := root.ExecuteContext(ctx)
+	if exitCode(err) != 2 || !strings.Contains(out.String(), "NOT RUN alpha\n") || !strings.Contains(out.String(), "NOT RUN bravo\n") {
+		t.Fatalf("err %v stdout %q stderr %q", err, out.String(), errb.String())
+	}
+}
+
+func TestWorstExitCode(t *testing.T) {
+	for _, c := range []struct {
+		in   []int
+		want int
+	}{
+		{nil, 0}, {[]int{0, 0}, 0}, {[]int{0, 1}, 1}, {[]int{1, 0, 1}, 1},
+		{[]int{0, 2, 1}, 2}, {[]int{2, 0}, 2}, {[]int{1, 2}, 2},
+	} {
+		if got := worstExitCode(c.in); got != c.want {
+			t.Errorf("%v: got %d want %d", c.in, got, c.want)
+		}
+	}
+}

@@ -77,6 +77,14 @@ The last line on stdout is the result:
 PASS orders-postgres rto=1m42.318s backupAge=5h12m9s bundle=runs/orders-postgres-20261210T031502Z-a1b2c3
 ```
 
+To run several drills, repeat `-f` or pass a directory. A directory contributes its `*.yaml` and `*.yml` files, sorted by name, without recursion.
+
+```sh
+restorewitness drill -f drills/ --key rw.key --out runs
+```
+
+Every file is validated before the first cluster call. One invalid file exits 3 and runs nothing. Drill names must be unique. Drills run one after another and each prints its own result line. The exit code is the worst one: 2 beats 1 beats 0. After Ctrl-C the drill in progress is cleaned up, the rest print `NOT RUN <drill>`, and the exit code is 2.
+
 Verify the bundle and pin the key:
 
 ```sh
