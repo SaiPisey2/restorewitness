@@ -186,3 +186,46 @@ func TestSendErrorHidesURL(t *testing.T) {
 		}
 	}
 }
+
+func TestSendSlowWebhookDoesNotStarveSlack(t *testing.T) {
+	release := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer slow.Close()
+	defer close(release)
+	c := &capture{}
+	srv := httptest.NewServer(c.handler(200))
+	defer srv.Close()
+	cfg := Config{Webhook: slow.URL, Slack: srv.URL, On: "fail", Timeout: 50 * time.Millisecond}
+	errs := Send(context.Background(), &http.Client{}, cfg, sample(report.Fail), "b")
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "notify webhook") {
+		t.Fatalf("errs %v", errs)
+	}
+	if len(c.bodies) != 1 {
+		t.Fatalf("slack got %d posts, want 1", len(c.bodies))
+	}
+}
+
+func TestSendDoesNotFollowRedirect(t *testing.T) {
+	c := &capture{}
+	target := httptest.NewServer(c.handler(200))
+	defer target.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+	for _, cl := range []*http.Client{nil, srv.Client()} {
+		errs := Send(context.Background(), cl, Config{Webhook: srv.URL, On: "fail"}, sample(report.Fail), "b")
+		if len(errs) != 1 || errs[0].Error() != "notify webhook ("+host+"): status 307" {
+			t.Fatalf("errs %v", errs)
+		}
+	}
+	if len(c.bodies) != 0 {
+		t.Fatalf("redirect followed %d times", len(c.bodies))
+	}
+}

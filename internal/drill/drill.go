@@ -142,7 +142,14 @@ func Run(ctx context.Context, d *config.Drill, deps Deps, opt Options) (*report.
 	s.r.Fingerprint = evidence.Fingerprint(opt.Key.Public().(ed25519.PublicKey))
 	dir, err := report.WriteBundle(opt.Out, s.r, opt.Key, time.Now())
 	if err != nil {
-		return s.r, "", fmt.Errorf("write bundle: %w", err)
+		err = fmt.Errorf("write bundle: %w", err)
+		s.r.Verdict = report.Error
+		s.r.Reasons = append(s.r.Reasons, err.Error())
+		opt.Logger.Error(err.Error(), "drill", s.r.Drill, "run", s.r.RunID)
+		if opt.Notify.Enabled() {
+			s.notify("")
+		}
+		return s.r, "", err
 	}
 	if opt.Notify.Enabled() {
 		s.notify(dir)
@@ -374,11 +381,9 @@ func (s *runner) cleanup() {
 	}
 }
 
-// notify runs after the bundle is signed, so failures only reach the log; the errors carry the URL host only.
+// notify runs after the bundle is written, so failures only reach the log; the errors carry the URL host only.
 func (s *runner) notify(dir string) {
-	ctx, cancel := context.WithTimeout(context.Background(), notify.Timeout)
-	defer cancel()
-	for _, err := range notify.Send(ctx, &http.Client{Timeout: notify.Timeout}, s.opt.Notify, s.r, dir) {
+	for _, err := range notify.Send(context.Background(), nil, s.opt.Notify, s.r, dir) {
 		s.opt.Logger.Warn(err.Error(), "drill", s.r.Drill, "run", s.r.RunID)
 	}
 }

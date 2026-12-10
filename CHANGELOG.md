@@ -10,7 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `pods/portforward` create in `deploy/rbac.yaml`, and a `restorewitness-portforward-sandbox-only` guard policy that limits port-forward to labelled `rw-` namespaces.
 
 - Gauges `restorewitness_rto_objective_seconds` and `restorewitness_rpo_objective_seconds` in `metrics.prom` and the Pushgateway push.
-- `drill --notify-webhook`, `--notify-slack` and `--notify-on fail|always`, with env fallbacks `RESTOREWITNESS_NOTIFY_WEBHOOK` and `RESTOREWITNESS_NOTIFY_SLACK`. Never sent with `--dry-run`; failures are warnings and only the URL host is logged.
+- `drill --notify-webhook`, `--notify-slack` and `--notify-on fail|always`, with env fallbacks `RESTOREWITNESS_NOTIFY_WEBHOOK` and `RESTOREWITNESS_NOTIFY_SLACK`. Never sent with `--dry-run`. Each target has its own 10 second timeout and redirects are not followed. Failures are warnings and only the URL host is logged. A failure to write the bundle is an ERROR and is still notified, with an empty `bundle`.
 
 - `init`, which scaffolds a drill file from a namespace: one `podsReady` per Deployment and StatefulSet, `resourceExists` for up to 5 referenced ConfigMaps, and an `exec` data check on a workload that mounts a PVC. It only reads from the cluster and refuses to overwrite `-o FILE`.
 

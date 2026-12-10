@@ -22,6 +22,8 @@ const Timeout = 10 * time.Second
 // Config selects the targets and when to notify; On is "fail" (default) or "always".
 type Config struct {
 	Webhook, Slack, On string
+	// Timeout bounds each target on its own; zero means Timeout.
+	Timeout time.Duration
 }
 
 // Enabled reports whether any target is set.
@@ -44,9 +46,17 @@ func Send(ctx context.Context, client *http.Client, c Config, r *report.Report, 
 	if c.On != "always" && r.Verdict == report.Pass {
 		return nil
 	}
-	if client == nil {
-		client = &http.Client{Timeout: Timeout}
+	timeout := c.Timeout
+	if timeout <= 0 {
+		timeout = Timeout
 	}
+	cl := http.Client{}
+	if client != nil {
+		cl = *client
+	}
+	// a redirect could send the payload to a host the operator never named
+	cl.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	client = &cl
 	var errs []error
 	if c.Webhook != "" {
 		p := payload{
@@ -57,12 +67,12 @@ func Send(ctx context.Context, client *http.Client, c Config, r *report.Report, 
 		if p.Reasons == nil {
 			p.Reasons = []string{}
 		}
-		if err := post(ctx, client, "webhook", c.Webhook, p); err != nil {
+		if err := post(ctx, client, timeout, "webhook", c.Webhook, p); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	if c.Slack != "" {
-		if err := post(ctx, client, "slack", c.Slack, map[string]string{"text": slackText(r)}); err != nil {
+		if err := post(ctx, client, timeout, "slack", c.Slack, map[string]string{"text": slackText(r)}); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -85,7 +95,7 @@ func slackText(r *report.Report) string {
 	return b.String()
 }
 
-func post(ctx context.Context, client *http.Client, kind, rawURL string, body any) error {
+func post(ctx context.Context, client *http.Client, timeout time.Duration, kind, rawURL string, body any) error {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return fmt.Errorf("notify %s: invalid URL", kind)
@@ -95,6 +105,8 @@ func post(ctx context.Context, client *http.Client, kind, rawURL string, body an
 	if err != nil {
 		return fmt.Errorf("%s: %w", label, err)
 	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, bytes.NewReader(b))
 	if err != nil {
 		return fmt.Errorf("%s: invalid request", label)

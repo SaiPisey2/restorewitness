@@ -333,11 +333,11 @@ With `--pushgateway http://pushgateway:9091`, the drill also PUTs these metrics 
 
 ## Notifications
 
-Pass `--notify-webhook` or `--notify-slack` (or the environment variables in the flag table) to be told when a drill fails. Flags win over the environment. Notifications are sent after the bundle is written and never with `--dry-run`.
+Pass `--notify-webhook` or `--notify-slack` (or the environment variables in the flag table) to be told when a drill fails. Flags win over the environment. Notifications are sent after the bundle is written and never with `--dry-run`. If the bundle cannot be written, the verdict becomes ERROR with the reason `write bundle: ...`, a notification is still sent with an empty `bundle`, and the exit code is 2.
 
 The webhook receives a JSON POST with `drill`, `runID`, `verdict`, `reasons`, `rtoSeconds`, `backupAgeSeconds`, `startedAt`, `finishedAt` and `bundle`. Unmeasured values are `null`. Slack receives `{"text": ...}` with the verdict, RTO, backup age and one line per reason.
 
-A request times out after 10 seconds. A failed notification is logged as a warning and never changes the verdict or the exit code. The URLs are secrets: they are not written to the report or the logs, only the host is.
+Each target has its own 10 second timeout, so a hung webhook does not hold up Slack. Redirects are not followed: a 3xx response is a failed notification. A failed notification is logged as a warning and never changes the verdict or the exit code. The URLs are secrets: they are not written to the report or the logs, only the host is.
 
 ## Safety model
 

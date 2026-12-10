@@ -810,3 +810,31 @@ func TestNotifySentAfterBundleAndSkippedOnDryRun(t *testing.T) {
 		t.Fatalf("dry-run must never notify, calls %d", n.Load())
 	}
 }
+
+func TestNotifyOnBundleWriteError(t *testing.T) {
+	var bodies []map[string]any
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var p map[string]any
+		_ = json.NewDecoder(req.Body).Decode(&p)
+		mu.Lock()
+		bodies = append(bodies, p)
+		mu.Unlock()
+	}))
+	defer srv.Close()
+	e := newEnv(t, "Completed", backupObj("nightly-1", time.Now().Add(-time.Hour)))
+	blocker := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opt := e.opts()
+	opt.Out = filepath.Join(blocker, "runs")
+	opt.Notify = notify.Config{Webhook: srv.URL, On: "fail"}
+	r, dir, err := Run(context.Background(), loadDrill(t, "15m"), e.deps(), opt)
+	if err == nil || dir != "" || r.Verdict != report.Error || !hasReason(r, "write bundle: ") {
+		t.Fatalf("err %v dir %q verdict %s reasons %v", err, dir, r.Verdict, r.Reasons)
+	}
+	if len(bodies) != 1 || bodies[0]["verdict"] != "ERROR" || bodies[0]["bundle"] != "" {
+		t.Fatalf("notifications %v", bodies)
+	}
+}
