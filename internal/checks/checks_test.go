@@ -30,12 +30,13 @@ type fakeExec struct {
 	code           int
 	err            error
 	gotNS, gotPod  string
+	gotContainer   string
 	calls          int
 }
 
-func (f *fakeExec) Exec(_ context.Context, ns, pod, _ string, _ []string) ([]byte, []byte, int, error) {
+func (f *fakeExec) Exec(_ context.Context, ns, pod, container string, _ []string) ([]byte, []byte, int, error) {
 	f.calls++
-	f.gotNS, f.gotPod = ns, pod
+	f.gotNS, f.gotPod, f.gotContainer = ns, pod, container
 	return []byte(f.stdout), []byte(f.stderr), f.code, f.err
 }
 
@@ -143,6 +144,32 @@ func TestExecPass(t *testing.T) {
 	}
 	if f.gotNS != "rw-prod" || f.gotPod != "a" {
 		t.Fatalf("ns=%s pod=%s", f.gotNS, f.gotPod)
+	}
+}
+
+func TestExecDefaultsContainerOnMultiContainerPod(t *testing.T) {
+	multi := func(annotations map[string]string) *corev1.Pod {
+		p := pod("rw-prod", "a", true, app)
+		p.Annotations = annotations
+		p.Spec.InitContainers = []corev1.Container{{Name: "restore-wait"}}
+		p.Spec.Containers = []corev1.Container{{Name: "db"}, {Name: "web"}}
+		return p
+	}
+	for _, tc := range []struct {
+		name, set, want string
+		ann             map[string]string
+	}{
+		{"first container", "", "db", nil},
+		{"default-container annotation", "", "web", map[string]string{"kubectl.kubernetes.io/default-container": "web"}},
+		{"annotation naming no container", "", "db", map[string]string{"kubectl.kubernetes.io/default-container": "gone"}},
+		{"explicit container wins", "web", "web", map[string]string{"kubectl.kubernetes.io/default-container": "db"}},
+	} {
+		f := &fakeExec{}
+		c := execCheck(0, "", false)
+		c.Exec.Container = tc.set
+		if r := Run(context.Background(), newEnv(f, multi(tc.ann)), c); r.Status != StatusPass || f.gotContainer != tc.want {
+			t.Errorf("%s: container %q, want %q (%+v)", tc.name, f.gotContainer, tc.want, r)
+		}
 	}
 }
 

@@ -21,6 +21,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A Helm chart, `charts/restorewitness`, with the CronJob, RBAC, evidence PVC and the five guard policies. The policies match the release ServiceAccount, so a non-default release name or namespace works.
 - `deploy/monitoring/` with a PrometheusRule (failed, stale, RTO exceeded, RPO exceeded) and a Grafana dashboard.
 
+### Fixed
+- An `exec` check without `container` on a pod with more than one container was an ERROR, because the API server requires a container name. It now uses the `kubectl.kubernetes.io/default-container` annotation or the first container, like `kubectl exec`.
+
 ### Changed
 - `deploy/cronjob.yaml` runs `drill -f /config` with the ConfigMap mounted as a directory, and uses image `v0.2.0`.
 - A drill now needs at least one `exec` or `http` check as its data check.

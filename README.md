@@ -217,7 +217,7 @@ Runs a command in a pod that matches the selector and checks the exit code and s
     redact: true
 ```
 
-`container` is optional. `expect.exitCode` defaults to 0. `stdoutRegex` is optional. If set, stdout must match it (Go regular expression, unanchored, so add `^` and `$` to anchor it). With `redact: true` the report keeps only the SHA-256 of stdout and drops the stdout and stderr text. Use it when the output is sensitive.
+`container` is optional. Without it the check uses the container named by the `kubectl.kubernetes.io/default-container` annotation, else the first container, as `kubectl exec` does. `expect.exitCode` defaults to 0. `stdoutRegex` is optional. If set, stdout must match it (Go regular expression, unanchored, so add `^` and `$` to anchor it). With `redact: true` the report keeps only the SHA-256 of stdout and drops the stdout and stderr text. Use it when the output is sensitive.
 
 ### http
 
