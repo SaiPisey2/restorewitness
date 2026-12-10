@@ -288,6 +288,30 @@ Without pinning, `verify` prints `key is self-asserted; pin it with --expect` on
 
 The fingerprint is `SHA256:` followed by the unpadded base64 of the SHA-256 of the raw 32-byte public key.
 
+## Audit report
+
+`restorewitness report --runs DIR` verifies every bundle under DIR and writes one summary for an auditor.
+
+```sh
+restorewitness report --runs ./runs --expect SHA256:... --format html -o report.html
+```
+
+| Flag | Meaning |
+|---|---|
+| `--runs DIR` | Directory of bundles. Required. |
+| `--since 2160h` | Only count runs that started in this window. `0` means all. Default 90 days. |
+| `--expect FP`, `--pub FILE` | Pin the key, as for `verify`. |
+| `--format html\|md\|json` | Default `html`: one file, inline CSS, no scripts and no external requests. |
+| `-o FILE` | Write to FILE instead of stdout. An existing file is replaced. |
+
+Per drill it shows runs by verdict, pass rate, last run, RTO min, median and max over PASS runs, the RTO objective, the largest backup age and the longest gap between PASS runs. Pass rate is PASS runs over all runs.
+
+Each run has an evidence status. `verified` means the bundle checks out and the key is pinned. `unpinned` means it checks out against the key inside it, which proves consistency only. `ephemeral` marks a run signed with a one-off key.
+
+A bundle that fails verification goes in a separate "Invalid evidence" section, listed by directory name with the problems. It is never counted in drill figures and `--since` does not hide it, because its report.json cannot be trusted. Directories that are symlinks are skipped.
+
+Exit codes: 0, 1 when a key is pinned and any bundle is invalid, 3 for usage errors.
+
 ## Metrics
 
 `metrics.prom` is written into every bundle. All metrics are gauges with a `drill` label.

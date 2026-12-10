@@ -16,6 +16,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - `drill -f` can be repeated and can name a directory. All drills are validated first, run in sequence and exit with the worst code. After an interrupt the drills not started print `NOT RUN <drill>` and the exit code is 2.
 
+- `report`, which verifies a directory of evidence bundles and writes an HTML, Markdown or JSON summary for an auditor: pass rate, RTO statistics and longest gap between passes per drill. Bundles that fail verification are listed apart, by directory name, and never counted. Exit 1 when a key is pinned and a bundle is invalid.
+
 ### Changed
 - A drill now needs at least one `exec` or `http` check as its data check.
 

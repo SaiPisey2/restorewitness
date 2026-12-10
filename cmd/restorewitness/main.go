@@ -60,7 +60,7 @@ func newRootCmd() *cobra.Command {
 			fmt.Fprintf(cmd.OutOrStdout(), "restorewitness %s\n", version)
 		},
 	})
-	root.AddCommand(newKeygenCmd(), newVerifyCmd(), newDrillCmd(), newSweepCmd(), newMCPCmd(), newInitCmd())
+	root.AddCommand(newKeygenCmd(), newVerifyCmd(), newDrillCmd(), newSweepCmd(), newMCPCmd(), newInitCmd(), newReportCmd())
 	return root
 }
 
