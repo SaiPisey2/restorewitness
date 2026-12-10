@@ -4,7 +4,7 @@ kind: Plugin
 metadata:
   name: restore-drill
 spec:
-  version: v0.1.0
+  version: v0.1.1
   homepage: https://github.com/SaiPisey2/restorewitness
   shortDescription: Run Velero restore drills with signed evidence
   description: |
@@ -14,32 +14,32 @@ spec:
   platforms:
     - selector:
         matchLabels: {os: linux, arch: amd64}
-      uri: https://github.com/SaiPisey2/restorewitness/releases/download/v0.1.0/restorewitness_v0.1.0_linux_amd64.tar.gz
-      sha256: e35da1925b1a360c2be2d9657795c9a4fce80d0d672a191060b67b03971fcfd3
+      uri: https://github.com/SaiPisey2/restorewitness/releases/download/v0.1.1/restorewitness_v0.1.1_linux_amd64.tar.gz
+      sha256: 2c15510d3715213383c07bbdb5af3fed51d90e5357ceb2b83a65f23989903b9b
       bin: restorewitness
       files:
         - {from: restorewitness, to: .}
         - {from: LICENSE, to: .}
     - selector:
         matchLabels: {os: linux, arch: arm64}
-      uri: https://github.com/SaiPisey2/restorewitness/releases/download/v0.1.0/restorewitness_v0.1.0_linux_arm64.tar.gz
-      sha256: 5902465c22d93b2f39d4b5e52fc6d96fc170d6ba56d00be54b3e66399e7bff58
+      uri: https://github.com/SaiPisey2/restorewitness/releases/download/v0.1.1/restorewitness_v0.1.1_linux_arm64.tar.gz
+      sha256: 6702c0c882ad4ab6934dcbb00223ca47837b136bca61644490a407da27e851b2
       bin: restorewitness
       files:
         - {from: restorewitness, to: .}
         - {from: LICENSE, to: .}
     - selector:
         matchLabels: {os: darwin, arch: amd64}
-      uri: https://github.com/SaiPisey2/restorewitness/releases/download/v0.1.0/restorewitness_v0.1.0_darwin_amd64.tar.gz
-      sha256: 0791234335336db72e9b804734caa597b8679c4f3f57223bcd408d1d02bc86f5
+      uri: https://github.com/SaiPisey2/restorewitness/releases/download/v0.1.1/restorewitness_v0.1.1_darwin_amd64.tar.gz
+      sha256: 52a41371a5242a2dd0700d75919f259bee0993e9dec7a106e4e32130ef06a002
       bin: restorewitness
       files:
         - {from: restorewitness, to: .}
         - {from: LICENSE, to: .}
     - selector:
         matchLabels: {os: darwin, arch: arm64}
-      uri: https://github.com/SaiPisey2/restorewitness/releases/download/v0.1.0/restorewitness_v0.1.0_darwin_arm64.tar.gz
-      sha256: a9d66f048d01fbd3416e3bf64ca24c6cb968c1e994c87c85e083d04c8a9a294c
+      uri: https://github.com/SaiPisey2/restorewitness/releases/download/v0.1.1/restorewitness_v0.1.1_darwin_arm64.tar.gz
+      sha256: 7021753beb01efe5ee18f6a9f14ee120f91c1cca5b9030dd14fe22f37359570f
       bin: restorewitness
       files:
         - {from: restorewitness, to: .}
