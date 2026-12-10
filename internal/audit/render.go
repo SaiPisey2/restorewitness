@@ -22,12 +22,33 @@ func secs(v *float64) string {
 	if v == nil {
 		return "-"
 	}
+	if *v < 10 {
+		return fmt.Sprintf("%.1fs", *v)
+	}
 	return (time.Duration(*v * float64(time.Second))).Round(time.Second).String()
 }
 
-func ts(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05Z") }
+func ts(t time.Time) string {
+	if t.IsZero() {
+		return "unknown"
+	}
+	return t.UTC().Format("2006-01-02 15:04:05Z")
+}
 
-func pct(r float64) string { return fmt.Sprintf("%.0f%%", r*100) }
+// rate shows pass/runs with the percentage floored to one decimal, never reading 100% or 0% unless exact.
+func rate(d DrillSummary) string {
+	if d.Runs == 0 {
+		return "-"
+	}
+	tenths := d.Pass * 1000 / d.Runs
+	if d.Pass < d.Runs && tenths > 999 {
+		tenths = 999
+	}
+	if d.Pass > 0 && tenths < 1 {
+		tenths = 1
+	}
+	return fmt.Sprintf("%d/%d (%d.%d%%)", d.Pass, d.Runs, tenths/10, tenths%10)
+}
 
 func status(r Run) string {
 	if r.Ephemeral {
@@ -62,8 +83,8 @@ func RenderMarkdown(s *Summary) []byte {
 	fmt.Fprintf(&b, "# restorewitness evidence report\n\nGenerated %s. Runs directory: %s. Key: %s. Scope: %s.\n\n", ts(s.GeneratedAt), cell(s.RunsDir), pinLine(s), sinceLine(s))
 	b.WriteString("## Summary\n\n| Drill | Runs | Pass | Fail | Error | Pass rate | Last run | Last verdict | RTO median | RTO objective | Longest gap between passes |\n|---|---|---|---|---|---|---|---|---|---|---|\n")
 	for _, d := range s.Drills {
-		fmt.Fprintf(&b, "| %s | %d | %d | %d | %d | %s | %s | %s | %s | %s | %s |\n", cell(d.Drill), d.Runs, d.Pass, d.Fail, d.Error, pct(d.PassRate),
-			ts(d.Last.StartedAt), d.Last.Verdict, secs(d.RTOMedian), secs(&d.RTOObjectiveSeconds), secs(d.LongestGapSeconds))
+		fmt.Fprintf(&b, "| %s | %d | %d | %d | %d | %s | %s | %s | %s | %s | %s |\n", cell(d.Drill), d.Runs, d.Pass, d.Fail, d.Error, rate(d),
+			ts(d.Last.StartedAt), cell(d.Last.Verdict), secs(d.RTOMedian), secs(&d.RTOObjectiveSeconds), secs(d.LongestGapSeconds))
 	}
 	if len(s.Drills) == 0 {
 		b.WriteString("| none | 0 | 0 | 0 | 0 | - | - | - | - | - | - |\n")
@@ -72,7 +93,7 @@ func RenderMarkdown(s *Summary) []byte {
 		fmt.Fprintf(&b, "\n## Drill %s\n\nRTO min %s, median %s, max %s. Max backup age %s.\n\n| Started | Verdict | RTO | Backup age | Evidence | Bundle |\n|---|---|---|---|---|---|\n",
 			cell(d.Drill), secs(d.RTOMin), secs(d.RTOMedian), secs(d.RTOMax), secs(d.MaxBackupAgeSeconds))
 		for _, r := range d.RunsDetail {
-			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s |\n", ts(r.StartedAt), r.Verdict, secs(r.RTOSeconds), secs(r.BackupAgeSeconds), status(r), cell(r.ID))
+			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s |\n", ts(r.StartedAt), cell(r.Verdict), secs(r.RTOSeconds), secs(r.BackupAgeSeconds), cell(status(r)), cell(r.ID))
 		}
 	}
 	b.WriteString("\n## Invalid evidence\n\n")
@@ -84,12 +105,18 @@ func RenderMarkdown(s *Summary) []byte {
 			fmt.Fprintf(&b, "| %s | %s |\n", cell(iv.ID), cell(strings.Join(iv.Problems, "; ")))
 		}
 	}
+	if len(s.Skipped) > 0 {
+		b.WriteString("\n## Skipped entries\n\nThese entries were not read (symlink, unsafe name or unreadable):\n\n")
+		for _, n := range s.Skipped {
+			fmt.Fprintf(&b, "- %s\n", cell(n))
+		}
+	}
 	fmt.Fprintf(&b, "\n## How to check this report\n\n%s\n", verifyNote)
 	return b.Bytes()
 }
 
 var htmlTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
-	"secs": secs, "ts": ts, "pct": pct, "status": status, "pin": pinLine, "since": sinceLine,
+	"secs": secs, "ts": ts, "rate": rate, "status": status, "pin": pinLine, "since": sinceLine,
 	"objective": func(v float64) string { return secs(&v) },
 	"join":      func(p []string) string { return strings.Join(p, "; ") },
 }).Parse(`<!DOCTYPE html>
@@ -108,7 +135,7 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em}
 <p>Generated {{ts .GeneratedAt}}. Runs directory: <code>{{.RunsDir}}</code>. Key: {{pin .}}. Scope: {{since .}}.</p>
 <h2>Summary</h2>
 <table><tr><th>Drill</th><th>Runs</th><th>Pass</th><th>Fail</th><th>Error</th><th>Pass rate</th><th>Last run</th><th>Last verdict</th><th>RTO median</th><th>RTO objective</th><th>Longest gap between passes</th></tr>
-{{range .Drills}}<tr><td>{{.Drill}}</td><td>{{.Runs}}</td><td>{{.Pass}}</td><td>{{.Fail}}</td><td>{{.Error}}</td><td>{{pct .PassRate}}</td><td>{{ts .Last.StartedAt}}</td><td>{{.Last.Verdict}}</td><td>{{secs .RTOMedian}}</td><td>{{objective .RTOObjectiveSeconds}}</td><td>{{secs .LongestGapSeconds}}</td></tr>
+{{range .Drills}}<tr><td>{{.Drill}}</td><td>{{.Runs}}</td><td>{{.Pass}}</td><td>{{.Fail}}</td><td>{{.Error}}</td><td>{{rate .}}</td><td>{{ts .Last.StartedAt}}</td><td>{{.Last.Verdict}}</td><td>{{secs .RTOMedian}}</td><td>{{objective .RTOObjectiveSeconds}}</td><td>{{secs .LongestGapSeconds}}</td></tr>
 {{else}}<tr><td colspan="11">No runs.</td></tr>
 {{end}}</table>
 {{range .Drills}}<h2>Drill {{.Drill}}</h2>
@@ -122,6 +149,9 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em}
 {{range .Invalid}}<tr><td><code>{{.ID}}</code></td><td>{{join .Problems}}</td></tr>
 {{end}}</table>
 {{else}}<p>None.</p>
+{{end}}{{if .Skipped}}<h2>Skipped entries</h2>
+<p>These entries were not read (symlink, unsafe name or unreadable):</p>
+<ul>{{range .Skipped}}<li><code>{{.}}</code></li>{{end}}</ul>
 {{end}}<h2>How to check this report</h2>
 <p>Run <code>restorewitness verify &lt;bundle&gt; --expect &lt;fingerprint from the operator&gt;</code> on any bundle directory. Get the fingerprint from the people who run the drills, not from this report.</p>
 </body></html>

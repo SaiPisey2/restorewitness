@@ -304,13 +304,15 @@ restorewitness report --runs ./runs --expect SHA256:... --format html -o report.
 | `--format html\|md\|json` | Default `html`: one file, inline CSS, no scripts and no external requests. |
 | `-o FILE` | Write to FILE instead of stdout. An existing file is replaced. |
 
-Per drill it shows runs by verdict, pass rate, last run, RTO min, median and max over PASS runs, the RTO objective, the largest backup age and the longest gap between PASS runs. Pass rate is PASS runs over all runs.
+Per drill it shows runs by verdict, pass rate, last run, RTO min, median and max over PASS runs, the RTO objective, the largest backup age and the longest gap between PASS runs. The pass rate is shown as `pass/runs (percent)`, with the percent floored to one decimal. It never reads 100% unless every run passed, or 0% unless none did. Verdicts other than PASS and FAIL are shown and counted as ERROR.
 
 Each run has an evidence status. `verified` means the bundle checks out and the key is pinned. `unpinned` means it checks out against the key inside it, which proves consistency only. `ephemeral` marks a run signed with a one-off key.
 
-A bundle that fails verification goes in a separate "Invalid evidence" section, listed by directory name with the problems. It is never counted in drill figures and `--since` does not hide it, because its report.json cannot be trusted. Directories that are symlinks are skipped.
+A bundle that fails verification goes in a separate "Invalid evidence" section, listed by directory name with the problems. It is never counted in drill figures and `--since` does not hide it, because its report.json cannot be trusted. Symlinks, unsafe directory names and unreadable directories are skipped and listed under "Skipped entries".
 
-Exit codes: 0, 1 when a key is pinned and any bundle is invalid, 3 for usage errors.
+A bundle is also invalid when its directory name does not match the signed report (it must start with `<drill>-` and end with `-<runID>`), or when it repeats the drill and run id of an earlier bundle (the first by directory name is kept). Copies count as invalid evidence.
+
+Exit codes: 0, 1 when a key is pinned and any bundle is invalid, 2 when the report cannot be rendered or written, 3 for usage errors.
 
 ## Metrics
 

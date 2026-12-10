@@ -28,7 +28,7 @@ type spec struct {
 func writeRun(t *testing.T, dir string, priv ed25519.PrivateKey, s spec) string {
 	t.Helper()
 	r := &report.Report{
-		Drill: s.drill, RunID: "r" + s.at.Format("0405"), Verdict: s.verdict, StartedAt: s.at, FinishedAt: s.at.Add(time.Minute),
+		Drill: s.drill, RunID: "r" + s.at.Format("0102150405"), Verdict: s.verdict, StartedAt: s.at, FinishedAt: s.at.Add(time.Minute),
 		Measured: report.Measured{RTOSeconds: s.rto, BackupAgeSeconds: s.age}, Objectives: report.Objectives{RTOSeconds: 600, RPOSeconds: 86400},
 		EphemeralKey: s.ephemeral,
 	}
@@ -260,7 +260,7 @@ func TestRenderHTMLSelfContained(t *testing.T) {
 func TestRenderMarkdown(t *testing.T) {
 	s := sample(t)
 	md := string(RenderMarkdown(s))
-	for _, want := range []string{"# restorewitness evidence report", "## Summary", "## Invalid evidence", "ephemeral", "| 0% |", "restorewitness verify"} {
+	for _, want := range []string{"# restorewitness evidence report", "## Summary", "## Invalid evidence", "ephemeral", "0/1 (0.0%)", "restorewitness verify"} {
 		if !strings.Contains(md, want) {
 			t.Fatalf("markdown missing %q\n%s", want, md)
 		}
@@ -274,5 +274,104 @@ func TestRenderJSON(t *testing.T) {
 	b, err := RenderJSON(sample(t))
 	if err != nil || !strings.Contains(string(b), `"invalidTotal": 1`) {
 		t.Fatalf("%v %s", err, b)
+	}
+}
+
+func copyBundle(t *testing.T, src, dst string) {
+	t.Helper()
+	if err := os.Mkdir(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files, _ := os.ReadDir(src)
+	for _, f := range files {
+		b, err := os.ReadFile(filepath.Join(src, f.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dst, f.Name()), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestRateFloorsAndClamps(t *testing.T) {
+	for _, c := range []struct {
+		pass, runs int
+		want       string
+	}{{299, 300, "299/300 (99.6%)"}, {999, 1000, "999/1000 (99.9%)"}, {19999, 20000, "19999/20000 (99.9%)"}, {1, 300, "1/300 (0.3%)"}, {1, 2000, "1/2000 (0.1%)"}, {1999, 2000, "1999/2000 (99.9%)"}, {300, 300, "300/300 (100.0%)"}, {0, 5, "0/5 (0.0%)"}, {2, 3, "2/3 (66.6%)"}} {
+		if got := rate(DrillSummary{Pass: c.pass, Runs: c.runs}); got != c.want {
+			t.Errorf("%d/%d: got %q want %q", c.pass, c.runs, got, c.want)
+		}
+	}
+	md := string(RenderMarkdown(&Summary{Drills: []DrillSummary{{Drill: "d", Runs: 300, Pass: 299, Last: Run{Verdict: "PASS"}}}}))
+	if !strings.Contains(md, "299/300 (99.6%)") || strings.Contains(md, "100") {
+		t.Fatalf("markdown:\n%s", md)
+	}
+}
+
+func TestCollectRejectsMismatchedAndDuplicateBundles(t *testing.T) {
+	dir := t.TempDir()
+	priv, fp := key(t)
+	p := writeRun(t, dir, priv, spec{drill: "db", verdict: report.Pass, at: base})
+	copyBundle(t, p, filepath.Join(dir, "db-20261201T030001Z-"+"r"+base.Format("0102150405")))
+	copyBundle(t, p, filepath.Join(dir, "other-20261201T030000Z-x"))
+	s, err := Collect(dir, 0, fp, nil, base.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := drillOf(t, s, "db"); d.Runs != 1 || d.RunsDetail[0].ID != filepath.Base(p) {
+		t.Fatalf("db %+v", d)
+	}
+	got := map[string]string{}
+	for _, iv := range s.Invalid {
+		got[iv.ID] = strings.Join(iv.Problems, ";")
+	}
+	if s.InvalidTotal != 2 || got["other-20261201T030000Z-x"] != "directory name does not match the signed report (drill/run id)" ||
+		got["db-20261201T030001Z-r"+base.Format("0102150405")] != "duplicate of "+filepath.Base(p) {
+		t.Fatalf("invalid %v", got)
+	}
+}
+
+func TestSkippedZeroTimeAndVerdict(t *testing.T) {
+	dir := t.TempDir()
+	priv, _ := key(t)
+	writeRun(t, dir, priv, spec{drill: "db", verdict: "WEIRD", at: time.Time{}})
+	outside := t.TempDir()
+	os.Symlink(outside, filepath.Join(dir, "link"))
+	os.Mkdir(filepath.Join(dir, "has space"), 0o755)
+	s, err := Collect(dir, time.Hour, "", nil, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := drillOf(t, s, "db")
+	if d.Runs != 1 || d.Error != 1 || d.Last.Verdict != "ERROR" {
+		t.Fatalf("%+v", d)
+	}
+	if len(s.Skipped) != 2 || s.Skipped[0] != "has space" || s.Skipped[1] != "link" {
+		t.Fatalf("skipped %v", s.Skipped)
+	}
+	md := string(RenderMarkdown(s))
+	h, _ := RenderHTML(s)
+	if !strings.Contains(md, "unknown") || !strings.Contains(md, "Skipped entries") || !strings.Contains(string(h), "Skipped entries") {
+		t.Fatalf("render:\n%s", md)
+	}
+}
+
+func TestEvenCountMedianAndSubTenSeconds(t *testing.T) {
+	dir := t.TempDir()
+	priv, _ := key(t)
+	for i, v := range []float64{10, 20, 30, 0.4} {
+		writeRun(t, dir, priv, spec{drill: "db", verdict: report.Pass, at: base.Add(time.Duration(i) * time.Hour), rto: f64(v)})
+	}
+	s, err := Collect(dir, 0, "", nil, base.Add(24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := drillOf(t, s, "db")
+	if *d.RTOMedian != 15 || *d.RTOMin != 0.4 {
+		t.Fatalf("median %v min %v", *d.RTOMedian, *d.RTOMin)
+	}
+	if secs(d.RTOMin) != "0.4s" {
+		t.Fatalf("secs %q", secs(d.RTOMin))
 	}
 }

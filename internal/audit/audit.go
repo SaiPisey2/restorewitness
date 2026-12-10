@@ -74,6 +74,7 @@ type Summary struct {
 	Fingerprint  string         `json:"fingerprint"`
 	Drills       []DrillSummary `json:"drills"`
 	Invalid      []InvalidRun   `json:"invalid"`
+	Skipped      []string       `json:"skipped"`
 	InvalidTotal int            `json:"invalidTotal"`
 }
 
@@ -85,7 +86,7 @@ func Collect(runsDir string, since time.Duration, expect string, pub ed25519.Pub
 		return nil, err
 	}
 	s := &Summary{GeneratedAt: now, RunsDir: filepath.Base(filepath.Clean(runsDir)), Pinned: expect != "" || pub != nil,
-		Drills: []DrillSummary{}, Invalid: []InvalidRun{}}
+		Drills: []DrillSummary{}, Invalid: []InvalidRun{}, Skipped: []string{}}
 	switch {
 	case expect != "":
 		s.Fingerprint = expect
@@ -98,13 +99,18 @@ func Collect(runsDir string, since time.Duration, expect string, pub ed25519.Pub
 		s.Since = &cutoff
 	}
 	byDrill := map[string][]Run{}
+	seen := map[[2]string]string{}
 	for _, e := range entries {
 		dir, ok := bundleDir(runsDir, e.Name())
 		if !ok {
+			if e.IsDir() || e.Type()&os.ModeSymlink != 0 {
+				s.Skipped = append(s.Skipped, e.Name())
+			}
 			continue
 		}
 		res, err := evidence.Verify(dir, expect, pub)
 		if err != nil {
+			s.Skipped = append(s.Skipped, e.Name())
 			continue
 		}
 		problems := res.Problems
@@ -114,21 +120,35 @@ func Collect(runsDir string, since time.Duration, expect string, pub ed25519.Pub
 				problems = []string{err.Error()}
 			}
 		}
+		if rep != nil && len(problems) == 0 {
+			if !strings.HasPrefix(e.Name(), rep.Drill+"-") || !strings.HasSuffix(e.Name(), "-"+rep.RunID) {
+				problems = []string{"directory name does not match the signed report (drill/run id)"}
+			} else if first, dup := seen[[2]string{rep.Drill, rep.RunID}]; dup {
+				problems = []string{"duplicate of " + first}
+			} else {
+				seen[[2]string{rep.Drill, rep.RunID}] = e.Name()
+			}
+		}
 		if len(problems) > 0 {
 			s.Invalid = append(s.Invalid, InvalidRun{ID: e.Name(), Problems: problems})
 			continue
 		}
-		if since > 0 && rep.StartedAt.Before(cutoff) {
+		if since > 0 && !rep.StartedAt.IsZero() && rep.StartedAt.Before(cutoff) {
 			continue
 		}
 		st := Unpinned
 		if s.Pinned {
 			st = Verified
 		}
-		byDrill[rep.Drill] = append(byDrill[rep.Drill], Run{ID: e.Name(), Drill: rep.Drill, Verdict: string(rep.Verdict), StartedAt: rep.StartedAt,
+		verdict := string(rep.Verdict)
+		if rep.Verdict != report.Pass && rep.Verdict != report.Fail {
+			verdict = string(report.Error)
+		}
+		byDrill[rep.Drill] = append(byDrill[rep.Drill], Run{ID: e.Name(), Drill: rep.Drill, Verdict: verdict, StartedAt: rep.StartedAt,
 			RTOSeconds: rep.Measured.RTOSeconds, BackupAgeSeconds: rep.Measured.BackupAgeSeconds,
 			RTOObjectiveSeconds: rep.Objectives.RTOSeconds, Status: st, Ephemeral: rep.EphemeralKey})
 	}
+	sort.Strings(s.Skipped)
 	sort.Slice(s.Invalid, func(i, j int) bool { return s.Invalid[i].ID < s.Invalid[j].ID })
 	s.InvalidTotal = len(s.Invalid)
 	for name, runs := range byDrill {
